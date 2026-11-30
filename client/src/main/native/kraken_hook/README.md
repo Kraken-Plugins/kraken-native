@@ -12,10 +12,10 @@ A DLL injected into `osclient.exe`. It does four things for the Kraken client:
 - It reports each script the client runs (a root run starting, a gosub, a return) with the top of the
   script engine's stacks, while the Kraken client asks for them. See [events.md](../../../../../docs/developer/events.md).
 
-It is installed on every launch, once the API attaches (`NativeEventServer`, created by the session
-injector). It is the one place the client writes to the game process. If the DLL can't be found or
-injected, the launch carries on. The API's timer poll then drives the reads alone, and overlays fall back to
-the transparent window.
+It is installed on every launch, as the API attaches (`NativeEventServer.connect()`, called by
+`ProcessAttacher`). It is the one place the client writes to the game process, and the client doesn't run
+without it: if the DLL can't be found or injected, doesn't connect back, or can't set up one of its
+features, the attach fails and no plugins load.
 
 ## Why a socket, not a JNI/JNA callback
 
@@ -98,9 +98,9 @@ interface store's layout. It looks up each component a `COMPONENTS` write names,
 calls the client's listener clear on it, or sets its text with the client's string assignment and invalidate
 ([widget-writes.md](../../../../../docs/developer/widget-writes.md)).
 
-## Protocol v10 (little-endian)
+## Protocol v11 (little-endian)
 
-Handshake (Java → DLL): magic `KRKA`, a `u16` slot count, then per slot
+Handshake (Java → DLL): magic `KRKB`, a `u16` slot count, then per slot
 `{u64 rva, i32 fixedId (-1 = read idArg), u8 idArg, u8 args, u8 planLen, plan[planLen]}`, where a
 plan entry is `{u8 arg, u8 op}` with ops `RAW, I32, I64, I32X2, CSTR` = 0..4; then
 `u64 clientGlobal, u64 pumpFn, u64 presentFn` (RVAs; 0 = none); then seven `u16`-length-prefixed
@@ -108,7 +108,7 @@ blocks: the script block (empty for no script hooks; its 155-byte layout is `Nat
 and `parseScriptLayout`'s), the menu block (142 bytes, `menuLayout`'s and `menus.cpp`'s `parseLayout`'s),
 the key block (8 bytes, the window procedure's RVA), the visibility block (84 bytes, `visibilityLayout`'s and
 `visibility.cpp`'s), the component block (84 bytes, `componentLayout`'s and `components.cpp`'s), the frame block
-(20 bytes, `frameLayout`'s and `frames.cpp`'s) and the draw block (132 bytes, `drawLayout`'s and
+(20 bytes, `frameLayout`'s and `frames.cpp`'s) and the draw block (144 bytes, `drawLayout`'s and
 `drawlist.cpp`'s).
 
 Messages (DLL → Java): a `u32` length frame, then
@@ -118,7 +118,7 @@ messages carry 0. Reserved ids:
 
 | id | Name | regs |
 |---|---|---|
-| -2 | STATUS | installed slots, requested slots, features (1 = pump hooked, 2 = present hooked, 4 = frame rate, 8 = script hooks, 16 = menu hooks, 32 = key hook, 64 = visibility, 128 = component writes, 256 = frame sync, 512 = draw list), protocol version 10 |
+| -2 | STATUS | installed slots, requested slots, features (1 = pump hooked, 2 = present hooked, 4 = frame rate, 8 = script hooks, 16 = menu hooks, 32 = key hook, 64 = visibility, 128 = component writes, 256 = frame sync, 512 = draw list), protocol version 11 |
 | -3 | FRAME | framebuffer width, height, GL version (`major << 16 \| minor`), surface generation drawn (0 = none) |
 | -4 | CALLS_DONE | batch id, calls run, calls faulted or skipped, last return value |
 | -5 | FPS | frames since the last FPS, microseconds since it, frame cap in force, 1 if presents were counted (0: frame steps) |
@@ -175,8 +175,8 @@ byte and the body, at most 4 MiB.
   ([native-protocol.md](../../../../../docs/developer/native-protocol.md#frame_sync)).
 - `11 DRAW_SPRITES`: `u16 count`, `count` × `{u16 x, u16 y, u16 w, u16 h, w·h × u32 premultiplied ARGB}`, copied into
   the draw list's 1024 × 1024 atlas.
-- `12 DRAW_LIST`: `u16 count`, `count` × items anchored to NPCs (tile areas and sprites), replacing the ones held;
-  resolved at every endFrame and drawn at the present of the same frame. A dropped connection drops them
+- `12 DRAW_LIST`: `u16 count`, `count` × items, each anchored to an NPC, a player or a world tile (tile areas, paths, lines,
+  sprites and texts), replacing the ones held; resolved at every endFrame and drawn at the present of the same frame. A dropped connection drops them
   ([native-protocol.md](../../../../../docs/developer/native-protocol.md#draw_list)).
 
 The surface layout and its lock-free triple-buffer handshake are in
@@ -311,14 +311,14 @@ extracted to a temporary file before injection. To use a built DLL on disk inste
 DLL records where its `.pdb` is, so a debugger attached to `osclient.exe` (Visual Studio: Debug >
 Attach to Process) shows the DLL's own functions and lines. Add
 `-Dkraken.hook.projectileStep=true` to also hook the per-cycle projectile step (about 50 messages a
-second per projectile, off by default). While the hook is connected, the API's timer poll slows to a
-safety-net rate and the hook drives the reads.
+second per projectile, off by default). The hook's raises drive the API's reads; a 250 ms safety read
+covers raises that were dropped.
 
 ## Caveats
 
 - x64 only.
 - Live checks are still pending for some payloads and hook sites (see [events.md](../../../../../docs/developer/events.md)).
-  The trackers keep their whole-read fallback, so an unconfirmed payload costs latency but never misses an
+  The trackers still do their whole read, so an unconfirmed payload costs latency but never misses an
   event.
 - The pump, the calls and the overlay are not checked against a running client yet (see
   [in-game-drawing.md](../../../../../docs/developer/in-game-drawing.md)). Under MinGW the calls, the capture plans and the GL drawing run

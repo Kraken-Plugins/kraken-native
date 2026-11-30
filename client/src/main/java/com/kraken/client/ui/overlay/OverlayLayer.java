@@ -3,9 +3,9 @@ package com.kraken.client.ui.overlay;
 /**
  * When an overlay is drawn relative to the others, in drawing order.
  *
- * <p>Overlays are drawn in a window of their own above the game, so they can't be slotted in between the game's scene
- * and its interfaces. Every layer draws above the game's interfaces; the layers only order overlays among themselves.
- * There is no layer that draws after a chosen interface, for the same reason.
+ * <p>Overlays are drawn over the game's finished frame, so they can't be slotted in between the game's scene and its
+ * interfaces. Every layer draws above the game's interfaces; the layers only order overlays among themselves. There is
+ * no layer that draws after a chosen interface, for the same reason.
  */
 public enum OverlayLayer {
 

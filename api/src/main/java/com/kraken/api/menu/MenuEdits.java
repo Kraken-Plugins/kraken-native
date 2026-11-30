@@ -38,8 +38,7 @@ import java.util.logging.Logger;
  * sent together at the end of each pass of the client thread ({@link #flush}), so a created entry is sent once its
  * texts, callback and sub-menu are set.
  *
- * <p>Rules reach the client while its native hook is connected ({@link #isAvailable()}). They are remembered
- * regardless and sent whole whenever the hook (re)connects. Rules added first are applied first.
+ * <p>Rules are remembered and sent whole whenever the hook (re)connects. Rules added first are applied first.
  *
  * <p>Thread-safe.
  */
@@ -111,19 +110,10 @@ public final class MenuEdits {
     }
 
     /**
-     * Whether edits reach the client now: the hook is connected with its minimenu hooks live.
-     *
-     * @return true while rules reach the client
-     */
-    public synchronized boolean isAvailable() {
-        return hook != null && mapped;
-    }
-
-    /**
      * Whether this build's mapping has what the hook needs to edit the menu: the minimenu's rebuild, run and node
-     * functions and the subject kinds. Without them nothing is sent, hook or not.
+     * functions and the subject kinds. Without them nothing is sent.
      *
-     * @return true if edits can work once the hook connects
+     * @return true if edits can work
      */
     public boolean isSupported() {
         return mapped;

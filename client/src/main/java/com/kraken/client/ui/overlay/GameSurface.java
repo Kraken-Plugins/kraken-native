@@ -12,7 +12,6 @@ import lombok.extern.java.Log;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
-import java.util.function.LongSupplier;
 import java.util.logging.Level;
 
 /**
@@ -21,8 +20,8 @@ import java.util.logging.Level;
  * the finished frame just before it is presented. Its layout and the lock-free handover are in
  * {@code docs/developer/in-game-drawing.md} ("The Overlay Surface").
  *
- * <p>The hook's connection sets it up: {@link #connected} once the DLL reports it hooked the present, {@link #frame}
- * each time it reports the framebuffer's size, {@link #drawRequested} each time it asks for an overlay frame,
+ * <p>The hook's connection sets it up: {@link #connected} once the DLL reports its hooks, {@link #frame} each time it
+ * reports the framebuffer's size, {@link #drawRequested} each time it asks for an overlay frame,
  * {@link #disconnected} when it drops. {@link #publish} runs on the poll thread. The surface follows the framebuffer: a
  * new size makes a new mapping (a new generation), which the DLL is told to switch to.
  *
@@ -61,12 +60,6 @@ public final class GameSurface {
      * The lowest GL major version the DLL draws with.
      */
     private static final int MIN_GL_MAJOR = 3;
-
-    /**
-     * How long the DLL has to start drawing a new surface. One that isn't drawn by then was refused, or the DLL turned
-     * the overlay off after a GL fault, and the client goes back to its own window.
-     */
-    private static final long ADOPT_GRACE_NANOS = 2_000_000_000L;
 
     /**
      * How many times a frame tries for a slot the DLL isn't reading before it gives up.
@@ -168,7 +161,6 @@ public final class GameSurface {
     }
 
     private final RegionFactory factory;
-    private final LongSupplier clock;
 
     private Link link;
     private long pid;
@@ -191,14 +183,6 @@ public final class GameSurface {
     private volatile int glVersion;
     /**
      * -- GETTER --
-     *  The surface generation the DLL last said it draws.
-     *
-     * @return the generation, 0 for none
-     */
-    @Getter
-    private volatile int drawnGeneration;
-    /**
-     * -- GETTER --
      *  The DLL's latest request for an overlay frame on this connection.
      *
      * @return the request, or null before the first
@@ -216,9 +200,8 @@ public final class GameSurface {
     private volatile Runnable drawListener;
 
     /**
-     * Whether the connected DLL can hold the game for each frame's overlay, and whether it was last asked to.
+     * Whether the DLL was last asked to hold the game for each frame's overlay.
      */
-    private boolean frameSync;
     private boolean syncing;
 
     /**
@@ -231,46 +214,32 @@ public final class GameSurface {
     private int height;
     private int generation;
     private int sequence;
-    private long openedAt;
-    private boolean refused;
     private final int[] tops = new int[SLOTS];
     private final int[] bottoms = new int[SLOTS];
     private boolean failing;
 
     @Inject
     GameSurface() {
-        this(MappedRegion::create, System::nanoTime);
+        this(MappedRegion::create);
     }
 
     /**
      * A surface over regions from a factory, for tests.
      *
      * @param factory makes the regions
-     * @param clock   the time in nanoseconds
      */
-    GameSurface(RegionFactory factory, LongSupplier clock) {
+    GameSurface(RegionFactory factory) {
         this.factory = factory;
-        this.clock = clock;
     }
 
     /**
-     * Whether the DLL draws the surface now: it hooked the present, reported a framebuffer, has a GL it draws with,
-     * and took the last surface it was given.
+     * Whether a frame can go to the game now: the DLL is connected and reported a framebuffer and a GL it draws with.
+     * A minimized game has no framebuffer.
      *
      * @return true while {@link #publish} reaches the game
      */
     public synchronized boolean isAvailable() {
-        if (link == null || refused || frameWidth <= 0 || frameHeight <= 0 || (glVersion >>> 16) < MIN_GL_MAJOR) {
-            return false;
-        }
-        if (region != null && drawnGeneration != generation && clock.getAsLong() - openedAt > ADOPT_GRACE_NANOS) {
-            refused = true;
-            log.warning("The native hook isn't drawing overlay surface " + generation + "; overlays go back to the "
-                    + "window over the game.");
-            stopDrawing();
-            return false;
-        }
-        return true;
+        return link != null && frameWidth > 0 && frameHeight > 0 && (glVersion >>> 16) >= MIN_GL_MAJOR;
     }
 
     /**
@@ -288,17 +257,14 @@ public final class GameSurface {
     }
 
     /**
-     * The hook drew its present and can take the surface. Called on the hook's reader thread.
+     * The hook connected and can take the surface. Called on the hook's reader thread.
      *
-     * @param link      tells the DLL which surface to draw, and frame sync
-     * @param pid       the game's process id, which names the mappings
-     * @param frameSync whether the DLL can hold the game for each frame's overlay
+     * @param link tells the DLL which surface to draw, and frame sync
+     * @param pid  the game's process id, which names the mappings
      */
-    public synchronized void connected(Link link, long pid, boolean frameSync) {
+    public synchronized void connected(Link link, long pid) {
         this.link = link;
         this.pid = pid;
-        this.frameSync = frameSync;
-        refused = false;
         syncing = false;
         drawRequest = null;
         finished = 0;
@@ -307,12 +273,12 @@ public final class GameSurface {
 
     /**
      * Asks the DLL to hold the game for each frame's overlay, or to stop. Does nothing if it already is (or isn't), or
-     * if the DLL can't. Poll thread.
+     * while the DLL isn't connected. Poll thread.
      *
      * @param on whether the game should wait for each frame's overlay
      */
     public synchronized void setSync(boolean on) {
-        boolean next = on && frameSync && link != null;
+        boolean next = on && link != null;
         if (next == syncing) {
             return;
         }
@@ -352,18 +318,16 @@ public final class GameSurface {
     }
 
     /**
-     * The DLL's report of its framebuffer and what it draws. Called on the hook's reader thread.
+     * The DLL's report of its framebuffer. Called on the hook's reader thread.
      *
-     * @param width      the framebuffer's width in device pixels
-     * @param height     its height
-     * @param glVersion  the GL version, {@code major << 16 | minor}
-     * @param generation the surface generation it draws, 0 for none
+     * @param width     the framebuffer's width in device pixels
+     * @param height    its height
+     * @param glVersion the GL version, {@code major << 16 | minor}
      */
-    public void frame(int width, int height, int glVersion, int generation) {
+    public void frame(int width, int height, int glVersion) {
         this.frameWidth = width;
         this.frameHeight = height;
         this.glVersion = glVersion;
-        this.drawnGeneration = generation;
     }
 
     /**
@@ -373,8 +337,6 @@ public final class GameSurface {
         link = null;
         frameWidth = 0;
         frameHeight = 0;
-        drawnGeneration = 0;
-        frameSync = false;
         syncing = false;
         drawRequest = null;
         closeRegion();
@@ -508,25 +470,11 @@ public final class GameSurface {
         closeRegion();
         region = created;
         generation = next;
-        openedAt = clock.getAsLong();
         this.width = width;
         this.height = height;
         sequence = 0;
         Arrays.fill(tops, 0);
         Arrays.fill(bottoms, 0);
-    }
-
-    /**
-     * Tells the DLL to stop drawing any surface, so it doesn't keep showing a last frame nothing updates, and closes
-     * this side's mapping.
-     */
-    private void stopDrawing() {
-        try {
-            link.show(0, "");
-        } catch (RuntimeException e) {
-            log.log(Level.FINE, "Could not tell the native hook to stop drawing", e);
-        }
-        closeRegion();
     }
 
     private void closeRegion() {

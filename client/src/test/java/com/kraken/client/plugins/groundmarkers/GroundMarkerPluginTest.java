@@ -1,9 +1,14 @@
 package com.kraken.client.plugins.groundmarkers;
 
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawFont;
+import com.kraken.api.draw.DrawItem;
+import com.kraken.client.ui.overlay.TileMark;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Color;
+import java.awt.Font;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -19,6 +24,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GroundMarkerPluginTest {
 
     private static final int LUMBRIDGE = 12850;
+
+    @Test
+    void marksAreDrawnOnThePlayersPlaneNearThePlayer() {
+        WorldPoint player = new WorldPoint(3200, 3200, 0);
+        ColorTileMarker near = new ColorTileMarker(new WorldPoint(3210, 3200, 0), Color.RED, "a");
+        ColorTileMarker far = new ColorTileMarker(
+                new WorldPoint(3200 + GroundMarkerPlugin.MAX_DRAW_DISTANCE, 3200, 0), null, null);
+        ColorTileMarker upstairs = new ColorTileMarker(new WorldPoint(3201, 3200, 1), null, null);
+        List<ColorTileMarker> marks = List.of(near, far, upstairs);
+        assertEquals(List.of(near), GroundMarkerPlugin.shown(marks, 0, player));
+        assertEquals(List.of(upstairs), GroundMarkerPlugin.shown(marks, 1, new WorldPoint(3200, 3200, 1)));
+        assertEquals(List.of(near, far), GroundMarkerPlugin.shown(marks, 0, null), "the player's tile is unknown");
+    }
+
+    @Test
+    void aMarkIsATileInItsColourAndALabelIfItHasOne() {
+        WorldPoint tile = new WorldPoint(3210, 3200, 0);
+        List<ColorTileMarker> marks = List.of(new ColorTileMarker(tile, new Color(255, 0, 0, 128), "Here"),
+                new ColorTileMarker(tile.dx(1), null, ""));
+        assertEquals(List.of(new TileMark(tile, new Color(255, 0, 0, 128), new Color(0, 0, 0, 50), 2f),
+                        new TileMark(tile.dx(1), Color.YELLOW, new Color(0, 0, 0, 50), 2f)),
+                GroundMarkerPlugin.tileMarks(marks, Color.YELLOW, 2, 50));
+        assertEquals(new Color(0, 0, 0, 255), GroundMarkerPlugin.tileMarks(marks, Color.YELLOW, 2, 999).get(0).fill(),
+                "the opacity is kept in range");
+
+        DrawFont font = DrawFont.of(new Font(Font.DIALOG, Font.BOLD, 12), 1);
+        assertEquals(List.of(DrawItem.Text.label(Anchor.tile(tile), "Here", font, Color.RED)),
+                GroundMarkerPlugin.labels(marks, Color.YELLOW, font), "labels are drawn opaque");
+    }
 
     @Test
     void readsExportsWithEachColourForm() {

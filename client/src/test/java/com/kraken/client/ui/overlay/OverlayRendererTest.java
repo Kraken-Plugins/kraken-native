@@ -2,8 +2,11 @@ package com.kraken.client.ui.overlay;
 
 import org.junit.jupiter.api.Test;
 
+import java.awt.Dimension;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,6 +17,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and clearing only those.
  */
 class OverlayRendererTest {
+
+    private static Overlay overlayAt(OverlayPosition position) {
+        Overlay overlay = new Overlay() {
+            @Override
+            public Dimension render(Graphics2D graphics) {
+                return null;
+            }
+        };
+        overlay.setPosition(position);
+        return overlay;
+    }
+
+    @Test
+    void onlyAnOverlayPlacedOverTheSceneFollowsIt() {
+        Overlay panel = overlayAt(OverlayPosition.TOP_LEFT);
+        Overlay world = overlayAt(OverlayPosition.DYNAMIC);
+        assertFalse(OverlayRenderer.followsScene(List.of()), "no overlays");
+        assertFalse(OverlayRenderer.followsScene(List.of(panel)), "a panel stays put whatever the camera does");
+        assertTrue(OverlayRenderer.followsScene(List.of(panel, world)));
+
+        world.setPreferredPosition(OverlayPosition.TOP_RIGHT);
+        assertFalse(OverlayRenderer.followsScene(List.of(world)), "moved to an anchor, it is a panel");
+    }
 
     @Test
     void findsTheFirstAndLastRowsWithPixels() {

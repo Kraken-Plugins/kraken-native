@@ -202,7 +202,7 @@ The updater checks that the first site of `ON_GAME_TICK` is `functions.dispatchE
 slot. Sites that share an `fn` merge into one slot, which the DLL detours once. The per-event capture plans are in
 [`NativeEvents`](../../client/src/main/java/com/kraken/client/callback/NativeEvents.java), and the handshake encoding is
 in [`NativeProtocol`](../../client/src/main/java/com/kraken/client/callback/NativeProtocol.java). The
-[events page](events.md) covers the full pipeline. The events the mapping lacks log a line and fall back to polling.
+[events page](events.md) covers the full pipeline. An event of `NativeEvents` the mapping lacks fails the attach.
 
 ## Build Identity
 

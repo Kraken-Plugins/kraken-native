@@ -84,7 +84,6 @@ public final class HomePanel extends JPanel {
     private final WrapLabel mapping;
     private final WrapLabel hookState;
     private final WrapLabel hooks;
-    private final WrapLabel features;
 
     /**
      * The session's hook server, once the API attaches.
@@ -151,7 +150,6 @@ public final class HomePanel extends JPanel {
         mapping = api.row("Mapping", UNKNOWN);
         hookState = api.row("Native hook", UNKNOWN);
         hooks = api.row("Hooks", UNKNOWN);
-        features = api.row("Features", UNKNOWN);
 
         JLabel title = new JLabel("Kraken", new ImageIcon(Theme.logoImage(18)), SwingConstants.LEFT);
         title.putClientProperty(STYLE_CLASS, "h3");
@@ -278,21 +276,10 @@ public final class HomePanel extends JPanel {
 
     private void showHook() {
         NativeEventServer server = hook;
-        NativeEventServer.Status now = server != null ? server.getStatus() : null;
-        hookState.setPlainText(now == null ? UNKNOWN : switch (now) {
-            case NOT_INSTALLED -> "Not installed";
-            case INJECTING -> "Injecting…";
-            case CONNECTED -> "Connected";
-            case DISCONNECTED -> "Reconnecting…";
-            case UNAVAILABLE -> "Not loaded";
-        });
-        tip(hookState, now == NativeEventServer.Status.UNAVAILABLE
-                ? "Events come from the timer poll alone. The console says why." : null);
         NativeEventServer.Report report = server != null ? server.getReport() : null;
+        hookState.setPlainText(server == null ? UNKNOWN : report != null ? "Connected" : "Reconnecting…");
         hooks.setPlainText(report == null ? UNKNOWN : report.installed() + " of " + report.requested());
         tip(hooks, report == null ? null : "Protocol " + report.protocol());
-        features.setPlainText(report == null ? UNKNOWN
-                : report.features().isEmpty() ? "none" : String.join(", ", report.features()));
     }
 
     /**

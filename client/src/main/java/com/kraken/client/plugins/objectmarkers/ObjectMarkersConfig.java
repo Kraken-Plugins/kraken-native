@@ -12,7 +12,7 @@ import java.awt.Color;
 
 /**
  * The Object Markers plugin's settings: which objects, and how their marks look. The game draws the model and tile
- * outlines while the native hook is connected; without it, the plugin outlines the tiles itself.
+ * outlines itself.
  */
 @ConfigGroup(ObjectMarkersConfig.GROUP)
 public interface ObjectMarkersConfig extends Config {
@@ -72,7 +72,7 @@ public interface ObjectMarkersConfig extends Config {
      * @return true to outline the model
      */
     @ConfigItem(keyName = "outlineModel", name = "Outline the model",
-            description = "Outline the object itself. The game draws it, so it needs the native hook.",
+            description = "Outline the object itself.",
             section = display, position = 3)
     default boolean outlineModel() {
         return true;
@@ -84,7 +84,7 @@ public interface ObjectMarkersConfig extends Config {
      * @return true to outline the tiles
      */
     @ConfigItem(keyName = "outlineTile", name = "Outline the tiles",
-            description = "Outline the tiles the object covers. Without the native hook they are always outlined.",
+            description = "Outline the tiles the object covers.",
             section = display, position = 4)
     default boolean outlineTile() {
         return false;

@@ -26,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * The native-event triggers: {@link EventSource#onNative} drives the trackers to read and post without waiting on a
- * game tick, so an event a slowed timer poll would notice late is posted at the next poll instead. The trackers still
- * produce the objects, so the push path posts exactly what the poll path does.
+ * game tick, so an event is posted at the poll its raise wakes. The trackers still produce the objects from what they
+ * read.
  */
 class NativeTriggerTest {
 

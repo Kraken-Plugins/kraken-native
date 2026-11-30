@@ -177,8 +177,8 @@ the model and the tile, and draw through walls. `modelOutline(colour, width)` an
 shortcuts.
 
 `set` sends only what changed, so call it as often as you like. Release the channel when you're done, as the game has
-a limited number of them. Without the hook, the channel remembers its style and targets and applies them when the hook
-connects; `client.getHighlights().isAvailable()` tells you whether it's connected now.
+a limited number of them. While the hook is reconnecting, or in a session with no hook, the channel remembers its style and targets and
+applies them when the hook connects.
 
 ## Interacting
 
@@ -310,7 +310,7 @@ walking and facing as for a real click.
 
 ```java
 Actions actions = client.getActions();
-if (actions.isAvailable() && actions.isSupported(MenuAction.NPC_FIRST_OPTION)) {
+if (actions.isSupported(MenuAction.NPC_FIRST_OPTION)) {
     actions.menuAction(0, 0, MenuAction.NPC_FIRST_OPTION, goblin.getIndex());
 }
 ```
@@ -378,7 +378,7 @@ The entry setters work too, as they do in RuneLite, with one difference: on an e
 menu isn't rebuilt). `client.createMenuEntry(idx)` adds a row of your own next to the row at `idx` the same way, with
 `createSubMenu()` for a sub-menu; `client.setMenuEntries(entries)` hides the rows left out and promotes a new top row.
 
-Rules are remembered without the hook and sent when it connects; `isAvailable()` says whether they reach the game now.
+Rules are remembered while the hook isn't connected and sent when it connects.
 [Menu edits](developer/menu-edits.md) has the details.
 
 ## Entity Visibility
@@ -401,32 +401,57 @@ rules.close();
 Kinds (the local player, other players, NPCs) apply to every actor, in every world, until you decide one apart with
 `setHidden`; `reset` puts it back. An entity is hidden if any plugin's rules hide it. Changes reach the game at the end
 of the client thread's pass, and an actor that comes into view is drawn for one frame before it is hidden. Rules are
-remembered without the hook and sent when it connects. [Entity visibility](developer/entity-visibility.md) has the
+remembered while the hook isn't connected and sent when it connects. [Entity visibility](developer/entity-visibility.md) has the
 details.
 
 ## Draw List
 
-`client.getDrawList()` draws tile areas and images inside the game's own frames, each tied to an NPC. The native hook
-keeps your items and, in every frame, finds each NPC, projects the item with that frame's camera and draws it into
-the frame, so items stay on the scene while the camera, the player or the NPC moves, and the game never waits for
-Java. Take a layer of your own and close it when done, which removes its items:
+`client.getDrawList()` draws shapes, images and text inside the game's own frames, each tied to an NPC, a player or
+a world tile. The native hook keeps your items and, in every frame, finds each anchor, projects the item with that
+frame's camera and draws it into the frame, so items stay on the scene while the camera, the player or an NPC moves,
+and the game never waits for Java. Take a layer of your own and close it when done, which removes its items:
 
 ```java
 DrawLayer layer = client.getDrawList().createLayer();
+DrawFont font = DrawFont.of(new Font(Font.DIALOG, Font.BOLD, 12), 1);
 Anchor goblin = Anchor.npc(npc);                     // where the NPC is drawn; Anchor.npcTile(npc) for its server tile
+Anchor door = Anchor.tile(new WorldPoint(3221, 3218, 0));
 layer.set(List.of(
         new DrawItem.TileArea(goblin, 1, 1, Color.CYAN, new Color(0, 255, 255, 20), 2),
-        new DrawItem.Sprite(goblin.lift(240), nameImage, -nameImage.getWidth() / 2, -nameImage.getHeight())));
+        DrawItem.TileArea.tile(door, Color.YELLOW, null, 2),
+        new DrawItem.Line(goblin.lift(100), Anchor.player(client.getLocalPlayer()).lift(100), Color.RED, 1.5f),
+        DrawItem.Text.label(goblin.lift(240), "Goblin", font, Color.CYAN)));
 // later
 layer.close();
 ```
 
-`offset` shifts an anchor along the ground and `lift` raises it, in local units. A tile area is 1 to 64 tiles each
-way, centred on its anchor, with an outline (width in the client's pixels) and a fill. A sprite's image is drawn pixel
-for pixel at the projected anchor plus its offset, in framebuffer pixels; images are matched by identity and sent to
-the game once, so reuse the same image for the same picture. An NPC that is gone draws nothing. Items reach the game
-at the end of the client thread's pass when they changed, and are remembered without the hook and sent when it
-connects (`isAvailable()`). [In-game drawing](developer/in-game-drawing.md#the-anchored-draw-list) has the details.
+| Anchor | Follows |
+|---|---|
+| `Anchor.npc(npc)`, `Anchor.player(player)` | Where the actor is drawn, moving smoothly between tiles |
+| `Anchor.npcTile(npc)`, `Anchor.playerTile(player)` | The centre of the tile the server put it on |
+| `Anchor.tile(worldPoint)` | The centre of a world tile, while you are on its plane (`onAnyPlane()` drops that) |
+| `Anchor.local(client, localPoint, plane)` | A point of the scene, kept as its world tile and its place in it |
+
+`offset` shifts an anchor along the ground and `lift` raises it, in local units. An actor that is gone draws
+nothing, and a tile keeps its place when the scene is rebuilt.
+
+| Item | Draws |
+|---|---|
+| `DrawItem.TileArea` | 1 to 64 tiles each way, centred on its anchor, with an outline (width in the client's pixels) and a fill |
+| `DrawItem.Path` | A line through up to 256 points on the ground, each a shift from the anchor. Closed, it can be filled if it is convex |
+| `DrawItem.Line` | A straight line between two anchors |
+| `DrawItem.Sprite` | An image, pixel for pixel at the projected anchor plus its offset, in framebuffer pixels. Images are matched by identity and sent to the game once, so reuse the same image for the same picture |
+| `DrawItem.Text` | A line of text at the projected anchor, the same size at any distance, with a shadow or an outline. `DrawItem.Text.label` centres it on the anchor |
+
+Shapes are drawn first, in the order given, then sprites and texts over them. A `DrawFont` draws each character once
+and the game keeps it, so text that changes every tick costs no more than text that doesn't; make it with
+`DrawFont.of(font, scale)`, where the scale is how many framebuffer pixels the game draws per client pixel (1 unless
+the interface is scaled). Items reach the game at the end of the client thread's pass when they changed, and are
+remembered while the hook isn't connected and sent when it connects.
+
+Plugins in the Kraken client don't call this directly: they take a `WorldLayer`
+([writing plugins](writing-plugins.md#drawing-on-the-scene)).
+[In-game drawing](developer/in-game-drawing.md#the-anchored-draw-list) has the details.
 
 ## Widget Writes
 
@@ -435,7 +460,7 @@ Four `Widget` setters change the game's component: `setText`, which sets its tex
 `setDragDeadZone` (how far it must move) and `setOnMouseRepeatListener((Object[]) null)`, which clears the component's
 mouse-repeat listener (setting one isn't supported). The native hook looks the component up by id at the start of the
 next frame and writes then, so a component that has gone is left alone; the snapshot shows the new value at once.
-Writes made without the hook are dropped. The game keeps a text until something sets it again, such as the
+Writes made while the hook isn't connected are dropped. The game keeps a text until something sets it again, such as the
 interface's own scripts or a reload of the interface, so a plugin that shows something in a widget sets it again each
 tick:
 

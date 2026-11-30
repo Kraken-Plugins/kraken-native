@@ -154,17 +154,13 @@ public class ActionTesterPlugin extends Plugin {
     }
 
     /**
-     * Runs the chosen action once, if the game can take actions now.
+     * Runs the chosen action once.
      *
      * @return true if something was sent (or listed)
      */
     boolean run() {
         Actions actions = client.getActions();
         ActionTest test = config.test();
-        if (test != ActionTest.LIST_MENU && !actions.isAvailable()) {
-            say("the native hook isn't connected, so nothing can be sent");
-            return false;
-        }
         return switch (test) {
             case LIST_MENU -> listMenu();
             case MENU_ENTRY -> menuEntry(actions);

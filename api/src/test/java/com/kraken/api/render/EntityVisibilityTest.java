@@ -21,7 +21,6 @@ import static com.kraken.api.internal.render.WireVisibility.LAYER_2D;
 import static com.kraken.api.internal.render.WireVisibility.LAYER_3D;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -56,9 +55,6 @@ class EntityVisibilityTest {
     @Test
     void theSeedMappingCanHideActors() {
         assertTrue(visibility.isSupported());
-        assertFalse(visibility.isAvailable(), "no hook yet");
-        visibility.setHook(sent::add);
-        assertTrue(visibility.isAvailable());
     }
 
     @Test

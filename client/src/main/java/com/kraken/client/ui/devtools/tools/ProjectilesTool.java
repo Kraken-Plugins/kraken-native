@@ -2,10 +2,10 @@ package com.kraken.client.ui.devtools.tools;
 
 import com.kraken.api.Client;
 import com.kraken.api.GameSession;
-import com.kraken.api.Point;
 import com.kraken.api.actor.Actor;
-import com.kraken.api.coords.LocalPoint;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.internal.ProjectileEndpoint;
 import com.kraken.api.scene.Projectile;
 import com.kraken.client.ui.devtools.Category;
@@ -14,7 +14,6 @@ import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignB;
 
 import java.awt.*;
@@ -81,8 +80,7 @@ final class ProjectilesTool extends DevTool<Listing<ProjectilesTool.Row>> {
     @Override
     protected Listing<Row> read(GameSession session) {
         Client client = session.client();
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         Map<String, Integer> keys = new HashMap<>();
         List<Row> rows = new ArrayList<>();
         for (Projectile p : client.getProjectiles()) {
@@ -99,54 +97,46 @@ final class ProjectilesTool extends DevTool<Listing<ProjectilesTool.Row>> {
                     placed ? (int) Math.round(p.getZ()) : null, p.getStartCycle(), p.getEndCycle(),
                     p.getRemainingCycles(), state, placed ? p.getOrientation() : null));
             if (marks != null && placed && !p.isHidden()) {
-                mark(marks, projector, p);
+                mark(marks, p);
             }
         }
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
-    private void mark(Marks.Builder marks, Projector projector, Projectile p) {
-        Point point = projector.at((int) Math.round(p.getX()), (int) Math.round(p.getY()),
-                (int) Math.round(p.getZ()));
-        if (point == null) {
+    private void mark(Marks.Builder marks, Projectile p) {
+        Anchor at = marks.air((int) Math.round(p.getX()), (int) Math.round(p.getY()), (int) Math.round(p.getZ()));
+        if (at == null) {
             return;
         }
-        marks.outline(new Point[]{new Point(point.getX(), point.getY() - MARKER),
-                new Point(point.getX() + MARKER, point.getY()), new Point(point.getX(), point.getY() + MARKER),
-                new Point(point.getX() - MARKER, point.getY())}, COLOR, FILL);
         if (paths.isOn()) {
-            Point aim = aim(projector, p);
-            if (aim != null) {
-                marks.line(new Point[]{point, aim}, PATH);
-            }
+            marks.line(at, aim(marks, p), PATH);
         }
+        marks.marker(at, COLOR, FILL);
         if (ids.isOn()) {
-            marks.label(String.valueOf(p.getId()), new Point(point.getX(), point.getY() - LABEL_GAP), COLOR);
+            marks.label(String.valueOf(p.getId()), at, COLOR, LABEL_GAP);
         }
     }
 
     /**
-     * Where a projectile is heading, the way the client aims it: the target actor's position while it can be found,
-     * else the target tile's centre, moved by the target's offset (a keyed projectile's) and raised by its height.
+     * Where a projectile is heading, the way the client aims it: the target actor while it can be found, else the
+     * target tile's centre, moved by the target's offset (a keyed projectile's) and raised by its height.
      *
-     * @param projector this frame's projection
-     * @param p         the projectile
-     * @return the screen point, or null if it can't be projected
+     * @param marks the marks being collected
+     * @param p     the projectile
+     * @return the anchor, or null if the projectile has no target tile
      */
-    private static Point aim(Projector projector, Projectile p) {
+    private static Anchor aim(Marks.Builder marks, Projectile p) {
         Actor actor = p.getTargetActor();
         WorldPoint tile = p.getTargetPoint();
         if (tile == null) {
             return null;
         }
-        LocalPoint at = actor != null && actor.getLocalLocation() != null ? actor.getLocalLocation()
-                : LocalPoint.fromWorld(projector.view(), tile);
+        Anchor at = actor != null && actor.getLocalLocation() != null ? marks.actor(actor) : null;
         if (at == null) {
-            return null;
+            at = Anchor.tile(tile);
         }
         ProjectileEndpoint target = p.getTarget();
-        LocalPoint aimed = new LocalPoint(at.getX() + target.offsetX(), at.getY() + target.offsetZ(), at.getWorldView());
-        return projector.above(tile.getPlane(), aimed, p.getEndHeight());
+        return at.offset(target.offsetX(), target.offsetZ()).lift(p.getEndHeight());
     }
 
     /**
@@ -164,8 +154,8 @@ final class ProjectilesTool extends DevTool<Listing<ProjectilesTool.Row>> {
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

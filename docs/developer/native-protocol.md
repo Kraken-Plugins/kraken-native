@@ -1,6 +1,6 @@
 # The Native Protocol
 
-The Kraken client and `kraken_hook.dll` talk over one TCP connection on the loopback interface, using protocol v10.
+The Kraken client and `kraken_hook.dll` talk over one TCP connection on the loopback interface, using protocol v11.
 This page is the byte-level reference. [The native hook](native-hook.md) explains what each side does with the
 messages.
 
@@ -20,9 +20,9 @@ sequenceDiagram
     participant J as NativeEventServer (Java)
     participant D as kraken_hook.dll
     D->>J: connect to 127.0.0.1:42069
-    J->>D: handshake (KRKA, slots, drawing RVAs, script, menu, key, visibility, component, frame and draw blocks)
+    J->>D: handshake (KRKB, slots, drawing RVAs, script, menu, key, visibility, component, frame and draw blocks)
     D->>D: install the hooks it names
-    D->>J: STATUS (installed, requested, features, version 10)
+    D->>J: STATUS (installed, requested, features, version 11)
     J->>D: FRAME_LIMIT (if the DLL paces frames)
     loop while connected
         D-->>J: raise messages (event id, registers, captured values)
@@ -57,7 +57,7 @@ field.
 
 | Field | Type | Meaning |
 |---|---|---|
-| magic | 4 bytes | `KRKA`. Any other value makes the DLL drop the connection |
+| magic | 4 bytes | `KRKB`. Any other value makes the DLL drop the connection |
 | slot count | `u16` | The number of raise slots that follow |
 | slots | | Each as below |
 | client global | `u64` | RVA of the global holding the `Client*`, for `CLIENT` and `INDIRECT` call arguments; 0 for none |
@@ -286,7 +286,7 @@ present are hooked (`FEATURE_FRAME_SYNC`).
 
 ### The Draw Block
 
-132 bytes of `u32` offsets, built by `NativeProtocol.drawLayout` and parsed by `install` in `drawlist.cpp`
+144 bytes of `u32` offsets, built by `NativeProtocol.drawLayout` and parsed by `install` in `drawlist.cpp`
 ([In-game drawing](in-game-drawing.md#the-anchored-draw-list)). Every key is required: the Java side sends an empty
 block if the mapping lacks one.
 
@@ -325,6 +325,9 @@ block if the mapping lacks one.
 | 120 | canvasHeight | `Renderer.canvasHeight` |
 | 124 | screenWidth | `Renderer.screenWidth` |
 | 128 | screenHeight | `Renderer.screenHeight` |
+| 132 | players | `World.players` |
+| 136 | baseX | `World.baseX` |
+| 140 | baseZ | `World.baseZ` |
 
 The first handshake with a complete block fixes the layout. DRAW_SPRITES and DRAW_LIST take effect while the layout is
 known and endFrame and the present are hooked (`FEATURE_DRAW_LIST`), which needs the frame block too.
@@ -630,24 +633,46 @@ reconnect.
 
 | Field | Type | Meaning |
 |---|---|---|
-| count | `u16` | Items that follow, at most `MAX_DRAW_ITEMS` (1,024); more makes the command change nothing |
-| items | count × item | Drawn in order: every tile area, then every sprite over them |
+| count | `u16` | Items that follow, at most `MAX_DRAW_ITEMS` (8,192); more makes the command change nothing |
+| items | count × item | Drawn in order: every shape (tile area, path, line), then every sprite and text over them |
 
-Each item:
+Each item is a kind byte, an anchor and the kind's body:
 
 | Field | Type | Meaning |
 |---|---|---|
-| kind | `u8` | `DRAW_TILE_AREA` (0) or `DRAW_SPRITE` (1) |
-| anchor | `u8` | `ANCHOR_NPC` (0): the NPC's fine position. `ANCHOR_NPC_TILE` (1): the centre of its server tile |
-| index | `u32` | The NPC's index in the top-level world |
-| spawn cycle | `i32` | The cycle it was created on; another NPC at the index draws nothing |
+| kind | `u8` | `DRAW_TILE_AREA` (0), `DRAW_SPRITE` (1), `DRAW_PATH` (2), `DRAW_LINE` (3) or `DRAW_TEXT` (4) |
+| anchor | 22 bytes | Where the item sits, below |
+| body | | By kind, below |
+
+An anchor:
+
+| Field | Type | Meaning |
+|---|---|---|
+| kind | `u8` | `ANCHOR_NPC` (0): an NPC's fine position. `ANCHOR_NPC_TILE` (1): the centre of its server tile. `ANCHOR_PLAYER` (2) and `ANCHOR_PLAYER_TILE` (3): the same for a player. `ANCHOR_TILE` (4): the centre of a world tile |
+| plane | `u8` | A tile's plane: the item draws only while the top-level world shows that plane. `ANCHOR_ANY_PLANE` (0xff) draws on whatever plane is shown, and is what actors carry |
+| id | `i32` | An actor's index in the top-level world, or a tile's world x |
+| check | `i32` | An NPC's creation cycle, the low 32 bits of a player's address, or a tile's world y. Another actor at the index draws nothing |
 | dx, dy | `i32` each | The shift from the anchor along the ground, in local units |
 | lift | `i32` | How far above the ground, in local units |
-| body | | A tile area's `{u16 size x, u16 size y, u32 stroke ARGB, u32 fill ARGB, u16 stroke width}` (sizes 1 to 64 tiles, the width in sixteenths of a canvas pixel, 0 colours for none), or a sprite's `{u16 atlas x, u16 atlas y, u16 w, u16 h, i16 offset x, i16 offset y}` (the offset in framebuffer pixels from the projected anchor) |
+
+The bodies:
+
+| Kind | Body | Notes |
+|---|---|---|
+| `DRAW_TILE_AREA` | `{u16 size x, u16 size y, u32 stroke ARGB, u32 fill ARGB, u16 stroke width}` | Sizes 1 to 64 tiles, the width in sixteenths of a canvas pixel, 0 colours for none |
+| `DRAW_SPRITE` | `{u16 atlas x, u16 atlas y, u16 w, u16 h, i16 offset x, i16 offset y}` | The offset in framebuffer pixels from the projected anchor |
+| `DRAW_PATH` | `{u8 closed, u32 stroke ARGB, u32 fill ARGB, u16 stroke width, u16 n, n × {i32 dx, i32 dy}}` | 2 to `MAX_PATH_POINTS` (256) points, each a shift from the anchor in local units, following the ground. A closed path can be filled (as a fan, so it must be convex) |
+| `DRAW_LINE` | `{anchor, u32 colour ARGB, u16 stroke width}` | A straight line to a second anchor; each end takes its own anchor's lift |
+| `DRAW_TEXT` | `{u32 colour ARGB, u8 effect, u8 effect offset, u16 n, n × {u16 atlas x, u16 atlas y, u16 w, u16 h, i16 x, i16 y}}` | 1 to `MAX_TEXT_GLYPHS` (256) glyph images, each placed relative to the projected anchor in framebuffer pixels and multiplied by the colour. The effect is `TEXT_EFFECT_NONE` (0), `TEXT_EFFECT_SHADOW` (1, a black copy the effect offset down and right) or `TEXT_EFFECT_OUTLINE` (2, black copies above, below, left and right) |
+
+A list holds at most `MAX_DRAW_POINTS` (65,536) path points and glyphs over all its items. Java lays a text out
+itself (`DrawFont`), so the DLL only places images: a text's glyphs are sprites in the same atlas, sent with
+`DRAW_SPRITES` the first time a character is used.
 
 The items replace the ones held from the next frame on, and are resolved and drawn in every frame
 ([In-game drawing](in-game-drawing.md#the-anchored-draw-list)). A list's sprites are drawn once the atlas holds every
-`DRAW_SPRITES` sent before it. A malformed command changes nothing. Ignored until `FEATURE_DRAW_LIST`. A dropped
+`DRAW_SPRITES` sent before it. A malformed command (an unknown kind, a count out of range, an image outside the
+atlas) changes nothing. Ignored until `FEATURE_DRAW_LIST`. A dropped
 connection drops the items.
 
 ## Ordering and Delivery
@@ -667,7 +692,7 @@ connection drops the items.
 
 ## Versioning
 
-The protocol version lives in two places: the handshake magic (`KRKA`) and `PROTOCOL_VERSION` (10), which STATUS
+The protocol version lives in two places: the handshake magic (`KRKB`) and `PROTOCOL_VERSION` (11), which STATUS
 reports and the client logs. A DLL that gets a magic it doesn't know drops the connection, and reconnects a second
 later to the same result, so a client and DLL of different versions never talk. The client always starts a fresh game and
 injects the DLL it was built with, so they only disagree when `-Dkraken.hook.dll` points at a DLL built from other
@@ -687,7 +712,7 @@ To change the format:
 | What | DLL (`protocol.h` unless noted) | Java |
 |---|---|---|
 | Port | `KRAKEN_PORT` = 42069 | `NativeEventServer.PORT` |
-| Magic | `"KRKA"` in `connection.cpp` | `NativeProtocol.MAGIC` |
+| Magic | `"KRKB"` in `connection.cpp` | `NativeProtocol.MAGIC` |
 | Capture-plan ops | `OP_RAW` … `OP_CSTR` | `NativeProtocol.OP_*` |
 | Plan length | `MAX_PLAN` = 8 | `NativeEvents` plans stay within it |
 | Reserved ids | `STATUS_EVENT_ID` … `DRAW_EVENT_ID` | `NativeProtocol.*_EVENT_ID` |
@@ -695,7 +720,7 @@ To change the format:
 | Command types | `CMD_CALLS` … `CMD_DRAW_LIST` | `NativeProtocol.COMMAND_*` |
 | Frame block order | `install` in `frames.cpp` | `frameLayout`, `FRAME_OFFSETS` |
 | Draw block order | `Layout` and `install` in `drawlist.cpp` | `DRAW_OFFSETS` |
-| Draw list constants | `DRAW_ATLAS_SIZE`, `DRAW_ATLAS_WHITE`, `MAX_DRAW_ITEMS`, `DRAW_TILE_AREA`, `DRAW_SPRITE`, `ANCHOR_NPC`, `ANCHOR_NPC_TILE` | `WireDrawList.ATLAS_SIZE`, `ATLAS_WHITE`, `MAX_ITEMS`, `TILE_AREA`, `SPRITE`, `ANCHOR_NPC`, `ANCHOR_NPC_TILE` |
+| Draw list constants | `DRAW_ATLAS_SIZE`, `DRAW_ATLAS_WHITE`, `MAX_DRAW_ITEMS`, `MAX_DRAW_POINTS`, `MAX_PATH_POINTS`, `MAX_TEXT_GLYPHS`, `DRAW_TILE_AREA` … `DRAW_TEXT`, `ANCHOR_NPC` … `ANCHOR_TILE`, `ANCHOR_ANY_PLANE`, `TEXT_EFFECT_*` | `WireDrawList.ATLAS_SIZE`, `ATLAS_WHITE`, `MAX_ITEMS`, `MAX_POINTS`, `DrawItem.Path.MAX_POINTS`, `DrawItem.Text.MAX_LENGTH`, `TILE_AREA` … `TEXT`, `ANCHOR_NPC` … `ANCHOR_TILE`, `ANY_PLANE`, `EFFECT_*` |
 | Frame limit | `MAX_FRAME` (4 MiB) | `NativeProtocol.MAX_FRAME` |
 | Argument kinds | `ARG_IMM` … `ARG_INDIRECT` | `NativeCall.Kind` ordinals |
 | Call limits | `MAX_ARGS` = 8, `SCRATCH_SIZE` = 4096 | `NativeCall.MAX_ARGS`, `NativeCall.SCRATCH_SIZE`, `NativeCall.MAX_DATA` |

@@ -34,7 +34,7 @@ import java.util.Set;
 import java.util.function.IntFunction;
 
 /**
- * The wire format between {@link NativeEventServer} and {@code kraken_hook.dll} (protocol v10, little-endian). Java
+ * The wire format between {@link NativeEventServer} and {@code kraken_hook.dll} (protocol v11, little-endian). Java
  * sends one handshake naming the raise functions to hook, their event ids and a capture plan per slot, then the
  * functions the drawing needs, then the script runtime's functions and layout, the minimenu's functions and layout,
  * the game window's procedure, where the entities and their visibility flags are, the interface store's layout, the
@@ -50,9 +50,9 @@ import java.util.function.IntFunction;
 final class NativeProtocol {
 
     /**
-     * Handshake magic: identifies protocol v10.
+     * Handshake magic: identifies protocol v11.
      */
-    static final byte[] MAGIC = {'K', 'R', 'K', 'A'};
+    static final byte[] MAGIC = {'K', 'R', 'K', 'B'};
 
     /**
      * Capture-plan ops: how the DLL reads the argument register a plan entry names.
@@ -251,9 +251,14 @@ final class NativeProtocol {
     static final int MAX_FRAME = 4 << 20;
 
     /**
+     * The bytes of one draw list anchor on the wire.
+     */
+    private static final int DRAW_ANCHOR_BYTES = 22;
+
+    /**
      * The mapping keys of the handshake's draw block, in the order the DLL reads them: the top-level world, its scene
-     * and NPCs, the eastl hash map layout, an NPC's identity and position, the scene's ground, and the camera and
-     * viewport the projection reads. Every one is required.
+     * and NPCs, the eastl hash map layout, an NPC's identity and position, the scene's ground, the camera and
+     * viewport the projection reads, and the world's players and base tile. Every one is required.
      */
     private static final String[] DRAW_OFFSETS = {"Client.topLevelWorld", "World.scene", "World.plane", "World.width",
             "World.height", "World.npcs", "container:hash_map.buckets", "container:hash_map.bucketCount",
@@ -262,7 +267,7 @@ final class NativeProtocol {
             "Scene.sizeZ", "Scene.tileSettings", "Scene.heights", "Scene.cameraTrig", "Client.camera.pos",
             "Client.zoomA", "Client.renderer", "Renderer.viewport", "Viewport.centerX", "Viewport.centerY",
             "Viewport.offsetX", "Viewport.offsetY", "Renderer.canvasWidth", "Renderer.canvasHeight",
-            "Renderer.screenWidth", "Renderer.screenHeight"};
+            "Renderer.screenWidth", "Renderer.screenHeight", "World.players", "World.baseX", "World.baseZ"};
 
     /**
      * The mapping keys of the handshake's frame block, after the endFrame RVA, in order.
@@ -653,10 +658,13 @@ final class NativeProtocol {
     }
 
     /**
-     * Frames the draw list's items: {@code {u32 len, u8 12, u16 count, count x {u8 kind, u8 anchor, u32 index,
-     * i32 spawn cycle, i32 dx, i32 dy, i32 lift, body}}}, where a tile area's body is {@code {u16 size x, u16 size y,
-     * u32 stroke, u32 fill, u16 stroke width}} and a sprite's {@code {u16 atlas x, u16 atlas y, u16 w, u16 h,
-     * i16 offset x, i16 offset y}}. The length counts the bytes after it.
+     * Frames the draw list's items: {@code {u32 len, u8 12, u16 count, count x {u8 kind, anchor, body}}}, where an
+     * anchor is {@code {u8 kind, u8 plane, i32 id, i32 check, i32 dx, i32 dy, i32 lift}} and the body is, by kind: a
+     * tile area's {@code {u16 size x, u16 size y, u32 stroke, u32 fill, u16 stroke width}}, a sprite's
+     * {@code {u16 atlas x, u16 atlas y, u16 w, u16 h, i16 offset x, i16 offset y}}, a path's {@code {u8 closed,
+     * u32 stroke, u32 fill, u16 stroke width, u16 n, n x {i32 dx, i32 dy}}}, a line's {@code {anchor, u32 colour,
+     * u16 stroke width}} and a text's {@code {u32 colour, u8 effect, u8 effect offset, u16 n, n x {u16 atlas x,
+     * u16 atlas y, u16 w, u16 h, i16 x, i16 y}}}. The length counts the bytes after it.
      *
      * @param list the items
      * @return the framed command
@@ -665,9 +673,21 @@ final class NativeProtocol {
         if (list.items().size() > WireDrawList.MAX_ITEMS) {
             throw new IllegalArgumentException("too many draw list items: " + list.items().size());
         }
+        if (list.points() > WireDrawList.MAX_POINTS) {
+            throw new IllegalArgumentException("too many draw list points: " + list.points());
+        }
         int body = 1 + 2;
         for (WireDrawList.Item item : list.items()) {
-            body += 22 + (item.kind() == WireDrawList.TILE_AREA ? 14 : 12);
+            body += 1 + DRAW_ANCHOR_BYTES + switch (item) {
+                case WireDrawList.TileArea area -> 14;
+                case WireDrawList.Sprite sprite -> 12;
+                case WireDrawList.Path path -> 13 + path.offsets().size() * 8;
+                case WireDrawList.Line line -> DRAW_ANCHOR_BYTES + 6;
+                case WireDrawList.Text text -> 8 + text.glyphs().size() * 12;
+            };
+        }
+        if (body > MAX_FRAME) {
+            throw new IllegalArgumentException("the draw list doesn't fit one command: " + body + " bytes");
         }
         ByteBuffer buf = ByteBuffer.allocate(4 + body).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(body);
@@ -675,28 +695,72 @@ final class NativeProtocol {
         buf.putShort((short) list.items().size());
         for (WireDrawList.Item item : list.items()) {
             buf.put((byte) item.kind());
-            buf.put((byte) item.anchor());
-            buf.putInt(item.index());
-            buf.putInt(item.spawnCycle());
-            buf.putInt(item.dx());
-            buf.putInt(item.dy());
-            buf.putInt(item.lift());
-            if (item.kind() == WireDrawList.TILE_AREA) {
-                buf.putShort((short) item.sizeX());
-                buf.putShort((short) item.sizeY());
-                buf.putInt(item.stroke());
-                buf.putInt(item.fill());
-                buf.putShort((short) item.strokeWidth());
-            } else {
-                buf.putShort((short) item.atlasX());
-                buf.putShort((short) item.atlasY());
-                buf.putShort((short) item.width());
-                buf.putShort((short) item.height());
-                buf.putShort((short) item.offsetX());
-                buf.putShort((short) item.offsetY());
+            putAnchor(buf, item.anchor());
+            switch (item) {
+                case WireDrawList.TileArea area -> {
+                    buf.putShort((short) area.sizeX());
+                    buf.putShort((short) area.sizeY());
+                    buf.putInt(area.stroke());
+                    buf.putInt(area.fill());
+                    buf.putShort((short) area.strokeWidth());
+                }
+                case WireDrawList.Sprite sprite -> {
+                    buf.putShort((short) sprite.atlasX());
+                    buf.putShort((short) sprite.atlasY());
+                    buf.putShort((short) sprite.width());
+                    buf.putShort((short) sprite.height());
+                    buf.putShort((short) sprite.offsetX());
+                    buf.putShort((short) sprite.offsetY());
+                }
+                case WireDrawList.Path path -> {
+                    buf.put((byte) (path.closed() ? 1 : 0));
+                    buf.putInt(path.stroke());
+                    buf.putInt(path.fill());
+                    buf.putShort((short) path.strokeWidth());
+                    buf.putShort((short) path.offsets().size());
+                    for (WireDrawList.Offset offset : path.offsets()) {
+                        buf.putInt(offset.dx());
+                        buf.putInt(offset.dy());
+                    }
+                }
+                case WireDrawList.Line line -> {
+                    putAnchor(buf, line.to());
+                    buf.putInt(line.colour());
+                    buf.putShort((short) line.strokeWidth());
+                }
+                case WireDrawList.Text text -> {
+                    buf.putInt(text.colour());
+                    buf.put((byte) text.effect());
+                    buf.put((byte) text.effectOffset());
+                    buf.putShort((short) text.glyphs().size());
+                    for (WireDrawList.Glyph glyph : text.glyphs()) {
+                        buf.putShort((short) glyph.atlasX());
+                        buf.putShort((short) glyph.atlasY());
+                        buf.putShort((short) glyph.width());
+                        buf.putShort((short) glyph.height());
+                        buf.putShort((short) glyph.x());
+                        buf.putShort((short) glyph.y());
+                    }
+                }
             }
         }
         return buf.array();
+    }
+
+    /**
+     * Writes a draw list anchor: {@code {u8 kind, u8 plane, i32 id, i32 check, i32 dx, i32 dy, i32 lift}}.
+     *
+     * @param buf    the command being framed
+     * @param anchor the anchor
+     */
+    private static void putAnchor(ByteBuffer buf, WireDrawList.Anchor anchor) {
+        buf.put((byte) anchor.kind());
+        buf.put((byte) anchor.plane());
+        buf.putInt(anchor.id());
+        buf.putInt(anchor.check());
+        buf.putInt(anchor.dx());
+        buf.putInt(anchor.dy());
+        buf.putInt(anchor.lift());
     }
 
     /**

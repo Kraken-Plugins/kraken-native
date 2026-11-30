@@ -28,10 +28,8 @@ import java.util.logging.Logger;
  * the object and object type highlights the client has no Lua function for.
  *
  * <p>Plugins take a {@link HighlightChannel} of their own ({@link #channel}), give it a style and set what it lights
- * up. The hook DLL makes the calls on the game thread, so highlights only show while the client's native hook is
- * connected ({@link #isAvailable()}). This class remembers every channel's style and targets regardless, sends only
- * the differences, and applies all of it again whenever the hook (re)connects, so a plugin can set highlights before
- * the hook is up or across a reconnect.
+ * up. The hook DLL makes the calls on the game thread. This class remembers every channel's style and targets, sends
+ * only the differences, and applies all of it again whenever the hook reconnects.
  *
  * <p>Each category has channels 0 to {@link #channelMax()}. When something is lit on several channels, the client
  * draws the lowest channel whose style is visible. {@link #channel(HighlightCategory)} hands out the highest free
@@ -108,20 +106,11 @@ public final class Highlights {
     }
 
     /**
-     * Whether highlights show now: the hook is connected and the mapping has the highlight store.
-     *
-     * @return true while calls reach the client
-     */
-    public synchronized boolean isAvailable() {
-        return invoker != null && mapped();
-    }
-
-    /**
      * Whether this build's mapping has what a category needs: its on and off functions, the style function and the
      * highlight store. A category the updater couldn't map is never lit, whatever its channels hold.
      *
      * @param category the category
-     * @return true if the category can be drawn once the hook connects
+     * @return true if the category can be drawn
      */
     public boolean isSupported(HighlightCategory category) {
         return mapped() && functions.containsKey(category.onFunction()) && functions.containsKey(category.offFunction());

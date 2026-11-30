@@ -101,7 +101,8 @@ instead, through three environment variables. See [Logging in with a Jagex accou
 * Windows 10 or 11, 64-bit, with Old School RuneScape installed through the [Jagex Launcher](https://www.jagex.com/launcher).
 * [Java 21](https://adoptium.net/). The Gradle wrapper is included.
 * [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the **Desktop development with C++**
-  workload, to build the native hook. You can [build without it](#without-a-c-compiler).
+  workload, to build the native hook, which the client needs to run. The
+  [tests run without it](#without-a-c-compiler).
 
 The [updater](docs/updater.md) needs [uv](https://docs.astral.sh/uv/) and [Ghidra](https://github.com/NationalSecurityAgency/ghidra)
 as well, but only when you're mapping a new game build.
@@ -130,11 +131,11 @@ More options and settings are in [Using the client](docs/client.md).
 ### Without a C++ Compiler
 
 ```powershell
-./gradlew :client:run -x buildNativeHook
+./gradlew :api:test :client:test -x buildNativeHook
 ```
 
-This skips the native hook. Kraken still reads the game and runs plugins, but overlays are drawn in a window over the
-game, the game's own highlights and menu actions aren't available, and events arrive a little later.
+This skips compiling the native hook, which the tests don't need. The client itself can't run that way: it works
+through the hook, so without `kraken_hook.dll` it fails to attach to the game and loads no plugins.
 
 ### Packaging
 

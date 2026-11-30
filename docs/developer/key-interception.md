@@ -70,7 +70,7 @@ taking number keys turns the F-key rules off) and follows the hook's own moves t
 ## The Java Side
 
 `KeyManager` keeps the table and mode a plugin set and sends them when the hook connects (`setKeyHook`, from the hook
-server once STATUS reports `FEATURE_KEYS`); `isRemappingAvailable()` says whether they reach the hook now. Java key
+server once STATUS reports `FEATURE_KEYS`). Java key
 codes become Windows virtual-key codes with `toWindows` (and back with `toJava` for reports); a rule whose key has no
 Windows code is left out. A `Keybind` with no key and a modifier remaps the modifier key itself, matched whatever else
 is held, as a `ModifierlessKeybind` is.

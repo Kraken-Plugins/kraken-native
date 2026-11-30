@@ -74,8 +74,9 @@ public class KrakenClient {
         injector.getInstance(OverlayRenderer.class);
         injector.getInstance(FpsOverlay.class);
 
-        // Plugins read the game, so they load and start only once the API attaches, under the session injector that
-        // binds the attached game; if it never attaches (unsupported build or a failed attach), none load.
+        // Plugins read the game and act through the native hook, so they load and start only once the API attaches
+        // and the hook is connected, under the session injector that binds the attached game; if it never attaches
+        // (unsupported build, a failed attach or a hook that can't be injected), none load.
         PluginManager pluginManager = injector.getInstance(PluginManager.class);
         ProcessAttacher attacher = injector.getInstance(ProcessAttacher.class);
         attacher.addAttachListener(session -> {
@@ -84,15 +85,10 @@ public class KrakenClient {
             pluginManager.startPlugins();
         });
 
-        // Then inject the native event hook, which pushes the client's event raises so the API reads when they happen
-        // instead of on its timer poll. It installs on a thread of its own and falls back to the poll if it can't. As
-        // Kraken closes, the hook gets to run the plugins' last calls before the game is closed.
+        // As Kraken closes, the hook gets to run the plugins' last calls before the game is closed
         ExitHandler exitHandler = injector.getInstance(ExitHandler.class);
-        attacher.addAttachListener(session -> {
-            NativeEventServer hook = session.getInstance(NativeEventServer.class);
-            exitHandler.addExitTask(hook::flushOnExit);
-            hook.install();
-        });
+        attacher.addAttachListener(session ->
+                exitHandler.addExitTask(session.getInstance(NativeEventServer.class)::flushOnExit));
 
         // The World Hopper's keys and hops work once the API attaches; its page is in the sidebar from launch
         attacher.addAttachListener(session -> session.getInstance(WorldHopper.class).start());

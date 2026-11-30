@@ -666,7 +666,6 @@ The session owns its memory: `close()` closes a `ProcessMemory`, and nothing els
 
 | Method | Caller | Effect |
 |---|---|---|
-| `setHookConnected(boolean)` | `NativeEventServer`, on connect and disconnect | Switches the event read to the raise-driven rate (see the poll loop) |
 | `onNative(NativeEvent)` | `NativeEventServer` for each raise | Queues a source read and wakes the loop |
 | `onScript(ScriptRun)` | `NativeEventServer` for each script report | Queues a script event post and wakes the loop |
 | `setScriptHook(ScriptHook)` | `NativeEventServer`, when the script feature is on | Tells the source which script events the hook must report |
@@ -722,7 +721,7 @@ flowchart TD
     A["Wait up to 20 ms<br/>(returns early on a raise)"] --> B{"Process still valid?"}
     B -- no --> Z["Log exit and stop the loop"]
     B -- yes --> C["Run pending tasks"]
-    C --> D{"Event read due?<br/>(raise pending, no hook,<br/>or 250 ms since last read)"}
+    C --> D{"Event read due?<br/>(raise pending,<br/>or 250 ms since last read)"}
     D -- yes --> E["EventSource.poll<br/>trackers, then GameTick and ClientTick"]
     E --> F{"Game tick in this read?"}
     F -- yes --> G["Run invokeAtTickEnd tasks"]
@@ -743,16 +742,18 @@ Each iteration does these steps in order:
 3. **Tasks.** `TaskQueue.runPending()` runs the tasks queued before this point, in order. A task that returns false
    is queued again at the front. A raise's own task runs here, and it sets `eventPollRequested`.
 4. **Event read.** The read runs when `eventPollRequested` is set, or when `now - lastEventPoll >= safetyInterval`. The
-   safety interval is 0 with no hook and `HOOKED_EVENT_POLL_MS` (250 ms) with one. `EventSource.poll()` runs the
+   safety interval is `EVENT_POLL_MS` (250 ms). `EventSource.poll()` runs the
    trackers in order and posts `GameTick` once per counted tick and `ClientTick` once per counted cycle.
 5. **Tick end.** If that read saw a game tick, `TaskQueue.runTickEnd()` runs the `invokeAtTickEnd` tasks.
 6. **Frame.** The frame listener runs on every iteration. The client uses it to draw overlays, and decides itself
    whether a frame is due.
 7. **Poll listener.** It runs at most once every `RENDER_INTERVAL_MS` (150 ms).
 
-Without a hook, the event read runs every 20 ms. With a hook connected, it runs on each raise and at least every 250
-ms, which covers the ticks: `GameTick` and `ClientTick` come from the game's counters, not from a raise. The raise
-decides when to read, and the counters decide what a tick is.
+The event read runs on each raise and at least every 250 ms, a safety net for raises that were dropped. The hooked
+`clientCycle` raise arrives once per client cycle, so in practice events are read about every 20 ms. A session
+attached with the API alone has no hook, so nothing raises and its events are read only on the 250 ms interval.
+`GameTick` and `ClientTick` come from the game's counters, not from a raise. The raise decides when to read, and the
+counters decide what a tick is.
 
 Each stage runs through `step()`. A `MemoryException` keeps the loop going while the process is alive. A
 `RuntimeException` is logged as a warning and the loop carries on. Other `Error`s aren't caught, which ends the thread
@@ -883,7 +884,6 @@ loop only moves when a raise wakes it (abridged):
 
 ```java
 try (GameSession session = new GameSession(game.memory, game.map, bus, NO_TIMER_MS)) {
-    session.setHookConnected(true);
     session.start();
     session.onNative(gameTickRaise(1));
     assertInstanceOf(GameStateChanged.class, seen.poll(5, TimeUnit.SECONDS));

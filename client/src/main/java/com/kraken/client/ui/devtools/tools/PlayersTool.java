@@ -4,6 +4,7 @@ import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.actor.Player;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.Theme;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
@@ -11,7 +12,6 @@ import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignA;
 
 import java.awt.*;
@@ -74,14 +74,13 @@ final class PlayersTool extends DevTool<Listing<PlayersTool.Row>> {
         Client client = session.client();
         WorldPoint self = localTile(client);
         List<Row> rows = new ArrayList<>();
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         Player local = client.getLocalPlayer();
         for (Player player : client.getPlayers()) {
             WorldPoint at = player.getWorldLocation();
             boolean isSelf = player == local;
             if (marks != null) {
-                mark(marks, projector, player, isSelf);
+                mark(marks, player, isSelf);
             }
             rows.add(new Row(player.getId(), player.getName(), isSelf,
                     at == null ? null : at.getX(), at == null ? null : at.getY(), at == null ? null : at.getPlane(),
@@ -91,25 +90,22 @@ final class PlayersTool extends DevTool<Listing<PlayersTool.Row>> {
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
-    private void mark(Marks.Builder marks, Projector projector, Player player, boolean local) {
-        WorldPoint at = player.getWorldLocation();
-        if (at == null || (local && !self.isOn())) {
+    private void mark(Marks.Builder marks, Player player, boolean local) {
+        if (player.getWorldLocation() == null || (local && !self.isOn())) {
             return;
         }
         Color color = local ? Theme.ACCENT : COLOR;
         if (tiles.isOn()) {
-            marks.outline(projector.footprint(at.getPlane(), player.getLocalLocation(), player.getFootprintSize()),
-                    color, local ? SELF_FILL : FILL);
+            marks.footprint(player, player.getFootprintSize(), color, local ? SELF_FILL : FILL);
         }
         if (names.isOn()) {
-            marks.label(player.getName(),
-                    projector.above(at.getPlane(), player.getLocalLocation(), Projector.LABEL_LIFT), color);
+            marks.label(player.getName(), marks.actor(player).lift(Marks.LABEL_LIFT), color);
         }
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

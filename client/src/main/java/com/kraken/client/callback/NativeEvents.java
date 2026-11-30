@@ -19,7 +19,7 @@ import java.util.Map;
  *
  * <p>An empty plan means the event needs no payload: its tracker re-reads and diffs when the trigger arrives. Where a
  * payload is read, the register meanings follow the raise-site analysis in {@code docs/developer/events.md}
- * ("Capture Plans"). Some need a live check (listed there); the trackers keep a full-read fallback for those, so a
+ * ("Capture Plans"). Some need a live check (listed there); the trackers still do their full read for those, so a
  * wrong payload costs latency, not a missed event.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -41,8 +41,8 @@ final class NativeEvents {
      *       {@code ItemQuantityChanged}): these take their item id and count <b>on the stack</b>, which the
      *       generic four-register detour cannot forward to the original — calling it would corrupt the item add or
      *       remove. Hooking them needs a stack-preserving detour. Until then the {@code ItemTracker} reads the piles
-     *       on the safety poll, its stated fallback, and its {@code objAdd}/{@code objDel}/{@code objCount} triggers
-     *       stay wired for when such a detour lands.
+     *       on each game tick's poll and the one after, and its {@code objAdd}/{@code objDel}/{@code objCount}
+     *       triggers stay wired for when such a detour lands.
      *   <li>{@code projectileStep}: raises about 50 times a second per projectile, so it is opt-in
      *       ({@link NativeEvent#PROJECTILE_STEP}).
      * </ul>

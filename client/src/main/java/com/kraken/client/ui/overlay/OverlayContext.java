@@ -11,9 +11,9 @@ import java.util.Map;
 import javax.swing.*;
 
 /**
- * What a painter gets for one overlay frame: the graphics, the size of the game area, and helpers for common
- * overlay parts. Coordinates are UI pixels with (0, 0) at the game's top-left corner. Positions the API projects
- * ({@code Graphics.worldToScreenCoord}) are in the client's own pixels; {@link #toOverlay} converts them.
+ * What a dev tool gets to paint on the screen for one overlay frame: the graphics, the size it draws in, and helpers
+ * for common overlay parts. Coordinates have (0, 0) at the game's top-left corner. Positions measured against another
+ * client size are converted with {@link #toOverlay}.
  */
 public final class OverlayContext {
     private static final int MARGIN = 8;
@@ -31,7 +31,14 @@ public final class OverlayContext {
     private final int height;
     private int nextPanelY = MARGIN;
 
-    OverlayContext(Graphics2D graphics, int width, int height) {
+    /**
+     * A context for one frame.
+     *
+     * @param graphics where to draw
+     * @param width    the width of the area drawn in
+     * @param height   its height
+     */
+    public OverlayContext(Graphics2D graphics, int width, int height) {
         this.graphics = graphics;
         this.width = width;
         this.height = height;

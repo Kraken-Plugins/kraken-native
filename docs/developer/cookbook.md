@@ -9,7 +9,7 @@ nothing is left half done. The other developer pages explain the parts these ste
 ./gradlew :api:test                                        # API: plumbing over a fake game in memory
 ./gradlew :api:test --tests 'com.kraken.api.ClientTest'    # one class; append .methodName for one method
 ./gradlew :client:test                                     # client: plugins, config, overlays (headless)
-./gradlew :client:test -x buildNativeHook                  # the same, without compiling the DLL
+./gradlew :client:test -x buildNativeHook                  # the same, without compiling the DLL (a client built so can't attach)
 ./gradlew :client:packageZip                               # Kraken.exe with its own Java, zipped (see Releasing)
 ```
 
@@ -170,9 +170,11 @@ For a client function whose calls should wake a tracker:
 2. **Say what it offers:** override `overlaySupport()` and/or `windowSupport()` to return `Support.READY`.
 3. **Read** in `read(GameSession)`, which runs on the client thread and returns the snapshot (null for nothing to
    show). Read only what the snapshot needs; the tool only reads while its overlay or window is showing.
-4. **Draw** in `paintOverlay(S, OverlayContext)` and/or build a window in `createView()`, from the views in
-   `ui/devtools/view/` (`TableView`, `FactsView`, `LogView`, `TabbedView`…). These run on the EDT and use only the
-   snapshot.
+4. **Draw.** Marks on the scene: build them in `read` with `Marks.Builder.of(client)` and return their items from
+   `sceneItems(S)`; the native hook places them in every frame. Marks on the screen itself (a panel): paint them in
+   `paintOverlay(S, OverlayContext)` and return true from `paintsScreen()`. A window: build it in `createView()`, from the views in
+   `ui/devtools/view/` (`TableView`, `FactsView`, `LogView`, `TabbedView`…). `paintOverlay` runs on the client thread and
+   `createView` on the EDT; both use only the snapshot.
 5. **Options** are fields made with `option(key, label, defaultValue)`; they appear as checkboxes under the row.
 6. **List it** in `DevToolCatalog.create()`, in its category, in sidebar order.
 7. For a tool the API can't back yet, add a `PlannedTool` that says what it needs.

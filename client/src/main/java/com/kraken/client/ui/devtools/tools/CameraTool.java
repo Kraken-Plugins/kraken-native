@@ -78,6 +78,11 @@ final class CameraTool extends DevTool<CameraTool.State> {
     }
 
     @Override
+    public boolean paintsScreen() {
+        return true;
+    }
+
+    @Override
     protected void paintOverlay(State state, OverlayContext overlay) {
         overlay.infoPanel("Camera", facts(state, true));
     }

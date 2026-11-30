@@ -39,8 +39,8 @@ import java.util.logging.Logger;
  *   <li>runs the tasks handed to {@link #invoke(Runnable)} and friends, then sends the menu edits, visibility rules
  *       and component writes they made;
  *   <li>synthesises the game events on {@link #eventBus()}, with {@code GameTick} after the tick's other events, then
- *       a {@code ClientTick} per client cycle: every iteration without a native hook; with one, on each iteration a
- *       raise woke, and at least every 250 ms as a safety net for ticks and dropped raises;
+ *       a {@code ClientTick} per client cycle: on each iteration a raise woke, and at least every 250 ms as a safety
+ *       net for dropped raises;
  *   <li>runs the {@link #invokeAtTickEnd} tasks if a game tick happened;
  *   <li>calls the {@link #setFrameListener frame listener}, where the client renders plugin overlays;
  *   <li>calls the {@link #setPollListener poll listener}, at most every 150 ms.
@@ -63,12 +63,10 @@ public final class GameSession implements AutoCloseable {
     private static final long RENDER_INTERVAL_MS = 150;
 
     /**
-     * The longest gap between event reads while a native hook is connected. Each raise the hook pushes through
-     * {@link #onNative} wakes the loop and reads at once; this timer is the safety net for ticks ({@code GameTick} and
-     * {@code ClientTick}, which no tracker owns) and for raises the hook dropped. Without a hook the events are read on
-     * every iteration, every {@link #POLL_INTERVAL_MS}.
+     * The longest gap between event reads. Each raise the hook pushes through {@link #onNative} wakes the loop and
+     * reads at once; this timer is the safety net for raises the hook dropped.
      */
-    private static final long HOOKED_EVENT_POLL_MS = 250;
+    private static final long EVENT_POLL_MS = 250;
 
     /**
      * How long the loop waits between iterations when no raise wakes it: {@link #POLL_INTERVAL_MS}, or longer in tests
@@ -77,10 +75,10 @@ public final class GameSession implements AutoCloseable {
     private final long pollIntervalMs;
 
     /**
-     * The longest gap between event reads while a native hook is connected: {@link #HOOKED_EVENT_POLL_MS}, or longer in
-     * tests so that only a raise reads the game.
+     * The longest gap between event reads: {@link #EVENT_POLL_MS}, or longer in tests so that only a raise reads the
+     * game.
      */
-    private final long hookedEventPollMs;
+    private final long eventPollMs;
 
     /**
      * Guards {@link #wakeRequested}; the loop waits on it between iterations and {@link #wake} notifies it.
@@ -101,9 +99,6 @@ public final class GameSession implements AutoCloseable {
     private final TaskQueue tasks = new TaskQueue();
 
     private volatile boolean running;
-
-    @Setter
-    private volatile boolean hookConnected;
 
     /**
      * Whether a native raise arrived since the last event read, so the next loop iteration reads instead of waiting
@@ -152,26 +147,26 @@ public final class GameSession implements AutoCloseable {
      * @param pollIntervalMs how long the loop waits between iterations when no raise wakes it
      */
     GameSession(Memory memory, Mapping mapping, EventBus eventBus, long pollIntervalMs) {
-        this(memory, mapping, eventBus, pollIntervalMs, HOOKED_EVENT_POLL_MS);
+        this(memory, mapping, eventBus, pollIntervalMs, EVENT_POLL_MS);
     }
 
     /**
-     * Like {@link #GameSession(Memory, Mapping, EventBus, long)}, with the longest gap between event reads while a
-     * native hook is connected set too. Tests set it long, so that only a raise reads the game and a pass the hook asked
-     * for without a read never reads it.
+     * Like {@link #GameSession(Memory, Mapping, EventBus, long)}, with the longest gap between event reads set too.
+     * Tests set it long, so that only a raise reads the game and a pass the hook asked for without a read never reads
+     * it.
      *
-     * @param memory            the client process's memory; closed with the session if it is a {@link ProcessMemory}
-     * @param mapping           the client build's mapping
-     * @param eventBus          the bus to post the game events on
-     * @param pollIntervalMs    how long the loop waits between iterations when no raise wakes it
-     * @param hookedEventPollMs the longest gap between event reads while a native hook is connected
+     * @param memory         the client process's memory; closed with the session if it is a {@link ProcessMemory}
+     * @param mapping        the client build's mapping
+     * @param eventBus       the bus to post the game events on
+     * @param pollIntervalMs how long the loop waits between iterations when no raise wakes it
+     * @param eventPollMs    the longest gap between event reads
      */
-    GameSession(Memory memory, Mapping mapping, EventBus eventBus, long pollIntervalMs, long hookedEventPollMs) {
+    GameSession(Memory memory, Mapping mapping, EventBus eventBus, long pollIntervalMs, long eventPollMs) {
         this.memory = memory;
         this.mapping = mapping;
         this.eventBus = eventBus;
         this.pollIntervalMs = pollIntervalMs;
-        this.hookedEventPollMs = hookedEventPollMs;
+        this.eventPollMs = eventPollMs;
         this.client = new Client(memory, mapping);
         this.client.setTaskQueue(tasks::invoke);
         this.source = new EventSource(client, eventBus);
@@ -379,12 +374,7 @@ public final class GameSession implements AutoCloseable {
      * Delivers a native event raise, pushed by the hook in the game process, to the event source on the client thread.
      * It wakes the poll loop, which runs it at once and then reads the events, so the trackers read and post for it in
      * their usual order without waiting out the loop's sleep or the safety timer. Posts nothing itself; the trackers
-     * do, as they do from the timer poll, and the tick events still come from the game's counters. Safe to call from
-     * any thread.
-     *
-     * <p>The hook is optional: without it this is never called and the events are read every 20 ms. While it is
-     * connected ({@link #setHookConnected}), each raise wakes a read, and the timer reads at least every 250 ms as a
-     * safety net for ticks ({@code GameTick} and {@code ClientTick}, which no tracker owns) and for dropped raises.
+     * do, and the tick events still come from the game's counters. Safe to call from any thread.
      *
      * @param event the parsed raise
      */
@@ -558,17 +548,12 @@ public final class GameSession implements AutoCloseable {
 
     /**
      * Runs the poll loop on the poll thread until the session closes or the game exits. An error no stage catches ends
-     * the loop too, and leaves the session able to {@link #start} again. While it runs, the process holds a 1 ms
-     * Windows timer, so the loop's 20 ms wait lasts 20 ms.
+     * the loop too, and leaves the session able to {@link #start} again.
      */
     private void pollLoop() {
-        boolean fineTimer = TimerResolution.raise();
         try {
             runLoop();
         } finally {
-            if (fineTimer) {
-                TimerResolution.restore();
-            }
             running = false;
         }
     }
@@ -592,10 +577,8 @@ public final class GameSession implements AutoCloseable {
             flushWrites();
             long now = System.currentTimeMillis();
             // The loop, its tasks and the frame listener run every POLL_INTERVAL_MS, on every raise and on every frame
-            // request. While the hook is connected the events are read when a raise asked for it or the safety
-            // interval lapsed; without it (interval 0), every iteration.
-            long safetyInterval = hookConnected ? hookedEventPollMs : 0;
-            if (eventPollRequested || now - lastEventPoll >= safetyInterval) {
+            // request. The events are read when a raise asked for it or the safety interval lapsed.
+            if (eventPollRequested || now - lastEventPoll >= eventPollMs) {
                 eventPollRequested = false;
                 lastEventPoll = now;
                 boolean[] ticked = {false};
@@ -636,7 +619,6 @@ public final class GameSession implements AutoCloseable {
     /**
      * Waits out the poll interval between two loop iterations, or returns as soon as {@link #onNative} pushes a raise
      * (at once if one came during the last iteration), so a raise is read when it arrives rather than after the sleep.
-     * Without raises it waits like a plain sleep.
      *
      * @throws InterruptedException if the session is closing
      */

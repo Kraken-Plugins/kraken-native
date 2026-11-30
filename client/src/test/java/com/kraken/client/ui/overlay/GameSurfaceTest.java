@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link GameSurface}: the mapping it lays out for the DLL, the slots it writes, the rows it copies and when it gives
- * the game up. The mapping is a heap buffer standing in for the shared memory.
+ * {@link GameSurface}: the mapping it lays out for the DLL, the slots it writes and the rows it copies. The mapping is
+ * a heap buffer standing in for the shared memory.
  */
 class GameSurfaceTest {
 
@@ -27,7 +27,6 @@ class GameSurfaceTest {
     private final List<FakeRegion> regions = new ArrayList<>();
     private final FakeLink link = new FakeLink();
     private final List<String> shown = link.shown;
-    private long now;
     private GameSurface surface;
 
     @BeforeEach
@@ -36,12 +35,12 @@ class GameSurfaceTest {
             FakeRegion region = new FakeRegion(name, (int) size);
             regions.add(region);
             return region;
-        }, () -> now);
+        });
     }
 
     private void connect(int width, int height) {
-        surface.connected(link, PID, true);
-        surface.frame(width, height, GL_4_6, 0);
+        surface.connected(link, PID);
+        surface.frame(width, height, GL_4_6);
     }
 
     private static int[] image(int width, int height, int... rows) {
@@ -56,13 +55,13 @@ class GameSurfaceTest {
     void itNeedsTheHookAFramebufferAndGl3() {
         assertFalse(surface.isAvailable());
         assertFalse(surface.publish(new int[4], 2, 2, 0, 2, 0));
-        surface.connected(link, PID, false);
+        surface.connected(link, PID);
         assertFalse(surface.isAvailable(), "no framebuffer reported yet");
-        surface.frame(4, 3, 2 << 16 | 1, 0);
+        surface.frame(4, 3, 2 << 16 | 1);
         assertFalse(surface.isAvailable(), "GL 2.1 isn't drawn with");
-        surface.frame(4, 3, GL_4_6, 0);
+        surface.frame(4, 3, GL_4_6);
         assertTrue(surface.isAvailable());
-        surface.frame(0, 0, GL_4_6, 0);
+        surface.frame(0, 0, GL_4_6);
         assertFalse(surface.isAvailable(), "a minimized game has no framebuffer");
     }
 
@@ -119,36 +118,11 @@ class GameSurfaceTest {
     void aNewSizeMakesANewGeneration() {
         connect(4, 3);
         surface.publish(image(4, 3, 0), 4, 3, 0, 1, 0);
-        surface.frame(6, 2, GL_4_6, 1);
+        surface.frame(6, 2, GL_4_6);
         surface.publish(image(6, 2, 1), 6, 2, 1, 2, 0);
         assertEquals(List.of("1 Local\\KrakenOverlay-1234-1", "2 Local\\KrakenOverlay-1234-2"), shown);
         assertTrue(regions.get(0).closed, "the old mapping is closed");
         assertEquals(1 << 4, regions.get(1).getInt(GameSurface.OFFSET_PUBLISHED), "the new one starts over");
-    }
-
-    @Test
-    void aSurfaceTheDllNeverDrawsIsGivenUp() {
-        connect(4, 3);
-        surface.publish(image(4, 3, 0), 4, 3, 0, 1, 0);
-        now += 1_000_000_000L;
-        assertTrue(surface.isAvailable(), "within the grace period");
-        now += 2_000_000_000L;
-        assertFalse(surface.isAvailable(), "not drawn after it");
-        assertEquals("0 ", shown.get(shown.size() - 1), "the DLL is told to stop drawing");
-        assertTrue(regions.get(0).closed);
-        surface.frame(4, 3, GL_4_6, 1);
-        assertFalse(surface.isAvailable(), "given up for the connection");
-        connect(4, 3);
-        assertTrue(surface.isAvailable(), "a new connection tries again");
-    }
-
-    @Test
-    void aDrawnSurfaceStaysAvailable() {
-        connect(4, 3);
-        surface.publish(image(4, 3, 0), 4, 3, 0, 1, 0);
-        surface.frame(4, 3, GL_4_6, 1);
-        now += 10_000_000_000L;
-        assertTrue(surface.isAvailable());
     }
 
     @Test
@@ -178,10 +152,9 @@ class GameSurfaceTest {
     }
 
     @Test
-    void syncIsSentWhenItChangesAndOnlyToADllThatCanSync() {
-        surface.connected(link, PID, false);
+    void syncIsSentWhenItChangesAndOnlyToAConnectedDll() {
         surface.setSync(true);
-        assertEquals(List.of(), link.syncs, "this DLL can't hold the game");
+        assertEquals(List.of(), link.syncs, "no DLL is connected yet");
         assertFalse(surface.isSyncing());
 
         connect(4, 3);

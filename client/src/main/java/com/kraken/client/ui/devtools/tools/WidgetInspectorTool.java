@@ -79,7 +79,7 @@ final class WidgetInspectorTool extends DevTool<WidgetInspectorTool.Snapshot> {
      * @param marks     outlines over the game
      * @param overlayOn whether the tool's overlay is on
      */
-    record Snapshot(WidgetForest forest, WidgetDetail detail, Marks marks, boolean overlayOn) {
+    record Snapshot(WidgetForest forest, WidgetDetail detail, ScreenMarks marks, boolean overlayOn) {
     }
 
     private final ToolOption allOnScreen = option("drawn", "Outline everything on screen", false);
@@ -188,7 +188,7 @@ final class WidgetInspectorTool extends DevTool<WidgetInspectorTool.Snapshot> {
         String key = selected;
         WidgetDetail detail = key == null ? null
                 : WidgetDetail.read(client, current, key, WidgetNames.get(), this::drawnRecently);
-        Marks marks = isOverlayOn() ? marks(current, detail, key, hovered) : Marks.NONE;
+        ScreenMarks marks = isOverlayOn() ? marks(current, detail, key, hovered) : ScreenMarks.NONE;
         return new Snapshot(current, detail, marks, isOverlayOn());
     }
 
@@ -404,8 +404,8 @@ final class WidgetInspectorTool extends DevTool<WidgetInspectorTool.Snapshot> {
      * @param hovered  the hovered row's key, or null
      * @return the marks
      */
-    private Marks marks(WidgetForest forest, WidgetDetail detail, String selected, String hovered) {
-        Marks.Builder marks = new Marks.Builder(forest.getCanvas());
+    private ScreenMarks marks(WidgetForest forest, WidgetDetail detail, String selected, String hovered) {
+        ScreenMarks.Builder marks = new ScreenMarks.Builder(forest.getCanvas());
         if (allOnScreen.isOn()) {
             for (Row row : forest.onScreen()) {
                 marks.outline(box(row.visible()), ON_SCREEN, null);
@@ -466,6 +466,11 @@ final class WidgetInspectorTool extends DevTool<WidgetInspectorTool.Snapshot> {
                 yield root + " [" + row.index() + "]";
             }
         };
+    }
+
+    @Override
+    public boolean paintsScreen() {
+        return true;
     }
 
     @Override

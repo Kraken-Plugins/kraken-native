@@ -6,13 +6,14 @@ import com.kraken.api.Client;
 import com.kraken.api.GameState;
 import com.kraken.api.MenuAction;
 import com.kraken.api.MenuEntry;
+import com.kraken.api.Perspective;
 import com.kraken.api.actor.NPC;
 import com.kraken.api.actor.Player;
 import com.kraken.api.coords.WorldPoint;
 import com.kraken.api.definition.NPCComposition;
 import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawFont;
 import com.kraken.api.draw.DrawItem;
-import com.kraken.api.draw.DrawLayer;
 import com.kraken.api.eventbus.Subscribe;
 import com.kraken.api.events.ClientTick;
 import com.kraken.api.events.GameStateChanged;
@@ -31,7 +32,6 @@ import com.kraken.api.menu.MenuRow;
 import com.kraken.api.menu.MenuRule;
 import com.kraken.api.menu.ShiftState;
 import com.kraken.api.scene.GraphicsObject;
-import com.kraken.client.KrakenConfig;
 import com.kraken.client.callback.ClientThread;
 import com.kraken.client.events.ConfigChanged;
 import com.kraken.client.game.NpcUtil;
@@ -42,9 +42,9 @@ import com.kraken.client.plugins.PluginDescriptor;
 import com.kraken.client.plugins.config.ConfigManager;
 import com.kraken.client.plugins.config.Keybind;
 import com.kraken.client.ui.Prompts;
-import com.kraken.client.ui.overlay.OverlayManager;
 import com.kraken.client.ui.overlay.OverlayUtil;
-import com.kraken.client.ui.overlay.WorldLabels;
+import com.kraken.client.ui.overlay.WorldLayer;
+import com.kraken.client.ui.overlay.WorldOverlays;
 import com.kraken.client.util.ColorUtil;
 import com.kraken.client.util.Text;
 import com.kraken.client.util.WildcardMatcher;
@@ -53,12 +53,15 @@ import lombok.Getter;
 
 import java.awt.Color;
 import java.awt.event.KeyEvent;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -66,10 +69,9 @@ import java.util.function.Consumer;
 /**
  * Highlights NPCs by name, with wildcards, or by index (tagged NPCs), and shows when and where highlighted NPCs that
  * died will respawn. The game draws the hull and outline styles itself, on NPC highlight channels the plugin holds
- * while it runs ({@link NpcHighlightChannels}); its overlays draw the tile styles, the names and the respawn timers.
- * With Kraken's "Draw world overlays in the game's frame" setting on, the tiles and names go to a draw list layer
- * instead ({@code Client.getDrawList()}), which the native hook places in every frame; its compare option keeps the
- * overlay drawing them too, in magenta.
+ * while it runs ({@link NpcHighlightChannels}). The tile styles, the names and the respawn timers go to a
+ * {@link WorldLayer}, which has the native hook place them in every frame of the game, each following its NPC or
+ * tile.
  *
  * <p>Shift + right-click an NPC to Tag or Un-tag it, Tag-All or Un-tag-All its name, and set its NPC id's own colour
  * and style ({@link NpcTagMenu}). The rows are rules the native hook applies as the client rebuilds the menu
@@ -77,8 +79,8 @@ import java.util.function.Consumer;
  * shown only while Shift is held, and made again whenever the highlights change so they say what the NPC is now. A
  * picked colour is asked for in a dialog ({@link Prompts}).
  *
- * <p>Threading: the maps and lists below are plain because the game events, {@link ClientThread} tasks and the
- * overlays' {@code render} all run on the client thread. {@code startUp}, {@code shutDown} and
+ * <p>Threading: the maps and lists below are plain because the game events and {@link ClientThread} tasks all run
+ * on the client thread. {@code startUp}, {@code shutDown} and
  * {@code onConfigChanged} run on the EDT and hand their work to the client thread.
  *
  * <p>Respawn times are learnt by watching: when a highlighted NPC in view despawns its index is remembered as dead,
@@ -103,6 +105,16 @@ public class NpcIndicatorsPlugin extends Plugin {
      */
     static final int MAX_RESPAWN_TIME_TICKS = 500;
 
+    /**
+     * The respawn countdown's colour: white reads best on the dark tile fill.
+     */
+    private static final Color RESPAWN_TEXT_COLOR = Color.WHITE;
+
+    /**
+     * How long a game tick lasts, in seconds.
+     */
+    private static final double TICK_SECONDS = 0.6;
+
     private static final String HIGHLIGHT_COLOR_PREFIX = "highlightcolor_";
     private static final String TAG_STYLE_PREFIX = "tagstyle_";
 
@@ -116,15 +128,6 @@ public class NpcIndicatorsPlugin extends Plugin {
     private ConfigManager configManager;
 
     @Inject
-    private OverlayManager overlayManager;
-
-    @Inject
-    private NpcIndicatorsOverlay overlay;
-
-    @Inject
-    private NpcRespawnOverlay respawnOverlay;
-
-    @Inject
     private ClientThread clientThread;
 
     @Inject
@@ -134,10 +137,9 @@ public class NpcIndicatorsPlugin extends Plugin {
     private Prompts prompts;
 
     @Inject
-    private KrakenConfig krakenConfig;
+    private WorldOverlays worldOverlays;
 
-    @Inject
-    private WorldLabels worldLabels;
+    private final DecimalFormat timeLeft = new DecimalFormat("#0.0", DecimalFormatSymbols.getInstance(Locale.US));
 
     /**
      * The NPCs highlighted now, with how. Client thread only.
@@ -204,14 +206,9 @@ public class NpcIndicatorsPlugin extends Plugin {
     private volatile NpcHighlightChannels channels;
 
     /**
-     * The tiles and names drawn in the game's frames, held from {@code startUp} to {@code shutDown}.
+     * The tiles, names and respawn timers drawn on the scene, held from {@code startUp} to {@code shutDown}.
      */
-    private volatile DrawLayer drawLayer;
-
-    /**
-     * Whether {@link #overlay} is added now; it is left out while the draw list draws the tiles and names alone.
-     */
-    private volatile boolean overlayAdded;
+    private volatile WorldLayer worldLayer;
 
     /**
      * The ids of the rules adding the menu rows next to each Examine row, by the row's identity. Client thread only.
@@ -245,10 +242,7 @@ public class NpcIndicatorsPlugin extends Plugin {
     @Override
     protected void startUp() {
         channels = new NpcHighlightChannels(client.getHighlights());
-        drawLayer = client.getDrawList().createLayer();
-        overlayManager.add(overlay);
-        overlayAdded = true;
-        overlayManager.add(respawnOverlay);
+        worldLayer = worldOverlays.createLayer();
         keyManager.registerHotkeyListener(shiftListener);
         clientThread.invoke(() -> {
             skipNextSpawnCheck = true;
@@ -259,16 +253,13 @@ public class NpcIndicatorsPlugin extends Plugin {
     @Override
     protected void shutDown() {
         keyManager.unregisterHotkeyListener(shiftListener);
-        overlayManager.remove(overlay);
-        overlayAdded = false;
-        overlayManager.remove(respawnOverlay);
         NpcHighlightChannels held = channels;
         channels = null;
         if (held != null) {
             held.release();
         }
-        DrawLayer layer = drawLayer;
-        drawLayer = null;
+        WorldLayer layer = worldLayer;
+        worldLayer = null;
         if (layer != null) {
             layer.close();
         }
@@ -282,33 +273,6 @@ public class NpcIndicatorsPlugin extends Plugin {
             highlightedNpcs.clear();
             removeMenuRows();
         });
-    }
-
-    /**
-     * Whether the game draws the hull and outline styles now, so the overlay leaves them alone.
-     *
-     * @return true while the native hook is connected
-     */
-    boolean isDrawnInGame() {
-        return client.getHighlights().isAvailable();
-    }
-
-    /**
-     * Whether the tiles and names are drawn in the game's frames, from the draw list, rather than on the overlay.
-     *
-     * @return true while Kraken's setting asks for it and the native hook draws the list
-     */
-    boolean isDrawnInFrame() {
-        return krakenConfig.worldOverlaysInFrame() && client.getDrawList().isAvailable();
-    }
-
-    /**
-     * Whether the overlay draws the tiles and names too, in magenta, next to the draw list's.
-     *
-     * @return true while comparing the two
-     */
-    boolean isComparing() {
-        return isDrawnInFrame() && krakenConfig.compareWorldOverlays();
     }
 
     @Subscribe
@@ -392,7 +356,7 @@ public class NpcIndicatorsPlugin extends Plugin {
     @Subscribe
     public void onClientTick(ClientTick event) {
         syncChannels();
-        syncDrawLayer();
+        syncWorldLayer();
     }
 
     @Subscribe
@@ -665,51 +629,53 @@ public class NpcIndicatorsPlugin extends Plugin {
     }
 
     /**
-     * Gives the draw list the tiles and names of the NPCs shown now while it draws them, none during a cutscene, and
-     * adds the overlay while it has them to draw. Client thread only.
+     * Gives the world layer the tiles and names of the NPCs shown now, none during a cutscene, and the respawn
+     * timers. Client thread only.
      */
-    private void syncDrawLayer() {
-        DrawLayer layer = drawLayer;
+    private void syncWorldLayer() {
+        WorldLayer layer = worldLayer;
         if (layer == null) {
             return;
         }
-        boolean inFrame = isDrawnInFrame();
-        showOverlay(!inFrame || krakenConfig.compareWorldOverlays());
-        if (!inFrame || highlightedNpcs.isEmpty() || client.getVarbitValue(VarbitID.CUTSCENE_STATUS) == 1) {
-            layer.clear();
-            return;
-        }
-        double scale = WorldLabels.pixelScale(client);
         List<DrawItem> items = new ArrayList<>();
-        for (HighlightedNpc highlighted : highlightedNpcs.values()) {
-            if (isDrawable(highlighted)) {
-                addDrawItems(items, highlighted, scale);
+        DrawFont font = layer.font();
+        if (!highlightedNpcs.isEmpty() && client.getVarbitValue(VarbitID.CUTSCENE_STATUS) != 1) {
+            for (HighlightedNpc highlighted : highlightedNpcs.values()) {
+                if (isDrawable(highlighted)) {
+                    addDrawItems(items, highlighted, font);
+                }
+            }
+        }
+        if (config.showRespawnTimer()) {
+            for (MemorizedNpc dead : deadNpcsToDisplay.values()) {
+                addRespawnItems(items, dead, font);
             }
         }
         layer.set(items);
     }
 
     /**
-     * Adds an NPC's tiles and name to the draw list's items, the shapes the overlay draws for the same styles.
+     * Adds an NPC's tiles and name to the items.
      *
      * @param items       the items
      * @param highlighted the NPC's highlight
-     * @param scale       framebuffer pixels per canvas pixel, for the name's image
+     * @param font        the font names are drawn in
      */
-    private void addDrawItems(List<DrawItem> items, HighlightedNpc highlighted, double scale) {
+    private void addDrawItems(List<DrawItem> items, HighlightedNpc highlighted, DrawFont font) {
         NPC npc = highlighted.getNpc();
         Color stroke = highlighted.getHighlightColor();
         Color fill = highlighted.getFillColor();
         float width = highlighted.getBorderWidth();
-        int size = npc.getFootprintSize();
+        NPCComposition shown = npc.getTransformedComposition();
+        int size = shown == null ? npc.getFootprintSize() : shown.getSize();
         Anchor drawn = Anchor.npc(npc);
         Anchor server = Anchor.npcTile(npc);
         items.addAll(tileItems(highlighted, drawn, server, size, stroke, fill, width));
         if (highlighted.isName()) {
-            DrawItem.Sprite label = worldLabels.label(drawn.lift(OverlayUtil.ACTOR_OVERHEAD_OFFSET),
-                    Text.removeTags(npc.getName()), stroke, scale);
-            if (label != null) {
-                items.add(label);
+            String name = Text.removeTags(npc.getName());
+            if (!name.isEmpty()) {
+                items.add(DrawItem.Text.label(drawn.lift(OverlayUtil.ACTOR_OVERHEAD_OFFSET), name, font,
+                        new Color(stroke.getRGB() | 0xff000000, true)));
             }
         }
     }
@@ -730,7 +696,7 @@ public class NpcIndicatorsPlugin extends Plugin {
     static List<DrawItem.TileArea> tileItems(HighlightedNpc highlighted, Anchor drawn, Anchor server, int size,
                                              Color stroke, Color fill, float width) {
         int span = Math.max(1, Math.min(size, DrawItem.TileArea.MAX_SIZE));
-        int toCentre = 128 * (span - 1) / 2;
+        int toCentre = Perspective.LOCAL_TILE_SIZE * (span - 1) / 2;
         List<DrawItem.TileArea> areas = new ArrayList<>();
         if (highlighted.isTile()) {
             areas.add(new DrawItem.TileArea(drawn, span, span, stroke, fill, width));
@@ -748,21 +714,39 @@ public class NpcIndicatorsPlugin extends Plugin {
     }
 
     /**
-     * Adds or removes the overlay. Its tiles and names come from the draw list while it draws them, so it is only
-     * needed then for the comparison.
+     * Adds a dead NPC's respawn marker to the items: the tiles it respawns on and the seconds left until it does.
      *
-     * @param wanted whether the overlay should be drawn
+     * @param items the items
+     * @param dead  the dead NPC
+     * @param font  the font the countdown is drawn in
      */
-    private void showOverlay(boolean wanted) {
-        if (wanted == overlayAdded) {
+    private void addRespawnItems(List<DrawItem> items, MemorizedNpc dead, DrawFont font) {
+        if (dead.getPossibleRespawnLocations().isEmpty()) {
             return;
         }
-        overlayAdded = wanted;
-        if (wanted) {
-            overlayManager.add(overlay);
-        } else {
-            overlayManager.remove(overlay);
-        }
+        WorldPoint southWest = dead.getPossibleRespawnLocations().get(0);
+        int span = Math.max(1, Math.min(dead.getNpcSize(), DrawItem.TileArea.MAX_SIZE));
+        int toCentre = Perspective.LOCAL_TILE_SIZE * (span - 1) / 2;
+        Anchor centre = Anchor.tile(southWest).offset(toCentre, toCentre);
+        items.add(new DrawItem.TileArea(centre, span, span, config.highlightColor(), config.fillColor(),
+                (float) config.borderWidth()));
+        double seconds = secondsUntilRespawn(dead.getDiedOnTick() + dead.getRespawnTime() - client.getTickCount(),
+                lastTickUpdate, Instant.now());
+        items.add(new DrawItem.Text(centre, timeLeft.format(seconds), font, RESPAWN_TEXT_COLOR,
+                DrawItem.Text.Effect.SHADOW, DrawItem.Text.Align.CENTER, 0, font.getAscent() / 2));
+    }
+
+    /**
+     * How long until an NPC respawns, counting down between game ticks.
+     *
+     * @param ticksLeft the game ticks until it respawns, as of the last tick
+     * @param lastTick  when the last game tick was seen, or null before the first
+     * @param now       the time now
+     * @return the seconds left, never below 0
+     */
+    static double secondsUntilRespawn(int ticksLeft, Instant lastTick, Instant now) {
+        double sinceTick = lastTick == null ? 0 : (now.toEpochMilli() - lastTick.toEpochMilli()) / 1000.0;
+        return Math.max(0.0, ticksLeft * TICK_SECONDS - sinceTick);
     }
 
     /**

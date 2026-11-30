@@ -8,25 +8,28 @@ import com.kraken.api.internal.draw.WireSprite;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Items the client's native hook draws in the game's own frames, each tied to an NPC ({@link Anchor}). The hook keeps
- * the items and, in every frame, finds each anchor from the state that frame was drawn with, projects the item with
- * that frame's camera and draws it into the frame. Items move with the camera and with their NPC in the same frame,
- * and the game never waits for Java to draw them.
+ * Items the client's native hook draws in the game's own frames, each tied to an NPC, a player or a world tile
+ * ({@link Anchor}). The hook keeps the items and, in every frame, finds each anchor from the state that frame was
+ * drawn with, projects the item with that frame's camera and draws it into the frame. Items move with the camera and
+ * with their actor in the same frame, and the game never waits for Java to draw them.
  *
- * <p>Each plugin takes a layer of its own ({@link #createLayer()}); the layers draw in the order they were taken.
- * Sprites go into an atlas of {@value WireDrawList#ATLAS_SIZE} pixels square in the hook, placed the first time an
- * image is used. Space isn't reused while the hook stays connected: once the atlas is full, sprites that don't fit are
- * left out and a warning is logged.
+ * <p>Each plugin takes a layer of its own ({@link #createLayer()}); the layers draw in the order they were taken, the
+ * shapes of every layer first and the sprites and texts over them. Sprites and the characters of texts go into an
+ * atlas of {@value WireDrawList#ATLAS_SIZE} pixels square in the hook, placed the first time an image is used. Space
+ * isn't reused while the hook stays connected: once the atlas is full, sprites and texts that don't fit are left out
+ * and a warning is logged. The hook takes at most {@value WireDrawList#MAX_ITEMS} items, holding
+ * {@value WireDrawList#MAX_POINTS} path points and characters between them; the rest are left out, with a warning.
  *
- * <p>Items reach the client while its native hook is connected and draws the list ({@link #isAvailable()}). They are
- * remembered regardless, sent whole whenever the hook (re)connects, and sent again at the end of each pass of the
+ * <p>Items are remembered, sent whole whenever the hook (re)connects, and sent again at the end of each pass of the
  * client thread in which they changed ({@link #flush}).
  *
  * <p>Thread-safe.
@@ -42,12 +45,11 @@ public final class DrawList {
     private final List<DrawLayer> layers = new ArrayList<>();
     private final AtlasPacker packer = new AtlasPacker(WireDrawList.ATLAS_SIZE, WireDrawList.ATLAS_WHITE);
     private final Map<BufferedImage, AtlasPacker.Place> placed = new WeakHashMap<>();
+    private final Set<String> warned = new HashSet<>();
 
     private DrawHook hook;
     private WireDrawList sent;
     private boolean dirty;
-    private boolean warnedItems;
-    private boolean warnedAtlas;
 
     /**
      * Takes a new, empty layer for a plugin. Close it when done, which removes its items.
@@ -58,15 +60,6 @@ public final class DrawList {
         DrawLayer layer = new DrawLayer(this);
         layers.add(layer);
         return layer;
-    }
-
-    /**
-     * Whether items reach the client now: its native hook is connected and draws the list.
-     *
-     * @return true while items are drawn
-     */
-    public synchronized boolean isAvailable() {
-        return hook != null;
     }
 
     /**
@@ -173,16 +166,24 @@ public final class DrawList {
      */
     private WireDrawList build(List<WireSprite> sprites) {
         List<WireDrawList.Item> items = new ArrayList<>();
+        int points = 0;
         for (DrawLayer layer : layers) {
             for (DrawItem item : layer.items()) {
                 if (items.size() == WireDrawList.MAX_ITEMS) {
-                    warnOnce(true, "More than " + WireDrawList.MAX_ITEMS + " draw list items; the rest aren't drawn");
+                    warnOnce("More than " + WireDrawList.MAX_ITEMS + " draw list items; the rest aren't drawn");
                     return new WireDrawList(items);
                 }
                 WireDrawList.Item wire = toWire(item, sprites);
-                if (wire != null) {
-                    items.add(wire);
+                if (wire == null) {
+                    continue;
                 }
+                if (points + wire.points() > WireDrawList.MAX_POINTS) {
+                    warnOnce("More than " + WireDrawList.MAX_POINTS + " draw list path points and characters; the "
+                            + "rest aren't drawn");
+                    return new WireDrawList(items);
+                }
+                points += wire.points();
+                items.add(wire);
             }
         }
         return new WireDrawList(items);
@@ -192,27 +193,103 @@ public final class DrawList {
      * One item as the hook takes it.
      *
      * @param item    the item
-     * @param sprites receives its image if the atlas doesn't hold it yet
-     * @return the item, or null if its image doesn't fit the atlas
+     * @param sprites receives its images the atlas doesn't hold yet
+     * @return the item, or null if it draws nothing or an image of it doesn't fit the atlas
      */
     private WireDrawList.Item toWire(DrawItem item, List<WireSprite> sprites) {
-        Anchor a = item.anchor();
-        int anchor = a.kind() == Anchor.Kind.NPC ? WireDrawList.ANCHOR_NPC : WireDrawList.ANCHOR_NPC_TILE;
-        if (item instanceof DrawItem.TileArea area) {
-            int width = Math.round(Math.max(0, Math.min(area.strokeWidth() * 16, MAX_SIDE)));
-            return WireDrawList.Item.tileArea(anchor, a.index(), a.spawnCycle(), a.dx(), a.dy(), a.lift(),
-                    area.sizeX(), area.sizeY(), argb(area.stroke()), argb(area.fill()), width);
+        WireDrawList.Anchor anchor = toWire(item.anchor());
+        return switch (item) {
+            case DrawItem.TileArea area -> new WireDrawList.TileArea(anchor, area.sizeX(), area.sizeY(),
+                    argb(area.stroke()), argb(area.fill()), sixteenths(area.strokeWidth()));
+            case DrawItem.Path path -> {
+                List<WireDrawList.Offset> offsets = new ArrayList<>(path.points().size());
+                for (DrawItem.Path.Offset point : path.points()) {
+                    offsets.add(new WireDrawList.Offset(point.east(), point.north()));
+                }
+                yield new WireDrawList.Path(anchor, path.closed(), argb(path.stroke()),
+                        path.closed() ? argb(path.fill()) : 0, sixteenths(path.strokeWidth()), offsets);
+            }
+            case DrawItem.Line line -> new WireDrawList.Line(anchor, toWire(line.to()), argb(line.colour()),
+                    sixteenths(line.width()));
+            case DrawItem.Sprite sprite -> {
+                BufferedImage image = sprite.image();
+                AtlasPacker.Place place = place(image, sprites);
+                yield place == null ? null : new WireDrawList.Sprite(anchor, place.x(), place.y(), image.getWidth(),
+                        image.getHeight(), offset(sprite.offsetX()), offset(sprite.offsetY()));
+            }
+            case DrawItem.Text text -> toWire(text, anchor, sprites);
+        };
+    }
+
+    /**
+     * A text as the hook takes it: its characters' images, laid out along the baseline from where its alignment and
+     * offset put its first one.
+     *
+     * @param text    the text
+     * @param anchor  its anchor
+     * @param sprites receives the character images the atlas doesn't hold yet
+     * @return the text, or null if none of its characters draws anything or one doesn't fit the atlas
+     */
+    private WireDrawList.Text toWire(DrawItem.Text text, WireDrawList.Anchor anchor, List<WireSprite> sprites) {
+        DrawFont font = text.font();
+        double scale = font.getScale();
+        String shown = text.text();
+        if (shown.codePointCount(0, shown.length()) > DrawItem.Text.MAX_LENGTH) {
+            shown = shown.substring(0, shown.offsetByCodePoints(0, DrawItem.Text.MAX_LENGTH));
         }
-        DrawItem.Sprite sprite = (DrawItem.Sprite) item;
-        AtlasPacker.Place place = place(sprite.image(), sprites);
-        if (place == null) {
+        int x = (int) Math.round(text.offsetX() * scale);
+        if (text.align() == DrawItem.Text.Align.CENTER) {
+            x -= font.deviceWidth(shown) / 2;
+        } else if (text.align() == DrawItem.Text.Align.RIGHT) {
+            x -= font.deviceWidth(shown);
+        }
+        int y = (int) Math.round(text.offsetY() * scale);
+        List<WireDrawList.Glyph> glyphs = new ArrayList<>(shown.length());
+        for (int i = 0; i < shown.length(); ) {
+            int codePoint = shown.codePointAt(i);
+            i += Character.charCount(codePoint);
+            DrawFont.Glyph glyph = font.glyph(codePoint);
+            BufferedImage image = glyph.image();
+            if (image != null) {
+                AtlasPacker.Place place = place(image, sprites);
+                if (place == null) {
+                    return null;
+                }
+                glyphs.add(new WireDrawList.Glyph(place.x(), place.y(), image.getWidth(), image.getHeight(),
+                        offset(x + glyph.x()), offset(y + glyph.y())));
+            }
+            x += glyph.advance();
+        }
+        if (glyphs.isEmpty()) {
             return null;
         }
-        BufferedImage image = sprite.image();
-        int offsetX = Math.max(-MAX_OFFSET, Math.min(sprite.offsetX(), MAX_OFFSET));
-        int offsetY = Math.max(-MAX_OFFSET, Math.min(sprite.offsetY(), MAX_OFFSET));
-        return WireDrawList.Item.sprite(anchor, a.index(), a.spawnCycle(), a.dx(), a.dy(), a.lift(), place.x(),
-                place.y(), image.getWidth(), image.getHeight(), offsetX, offsetY);
+        int effect = switch (text.effect()) {
+            case NONE -> WireDrawList.EFFECT_NONE;
+            case SHADOW -> WireDrawList.EFFECT_SHADOW;
+            case OUTLINE -> WireDrawList.EFFECT_OUTLINE;
+        };
+        int effectOffset = (int) Math.max(1, Math.min(Math.round(scale), 255));
+        return new WireDrawList.Text(anchor, argb(text.colour()), effect, effectOffset, glyphs);
+    }
+
+    /**
+     * An anchor as the hook takes it.
+     *
+     * @param anchor the anchor
+     * @return its wire form
+     */
+    private static WireDrawList.Anchor toWire(Anchor anchor) {
+        int kind = switch (anchor.kind()) {
+            case NPC -> WireDrawList.ANCHOR_NPC;
+            case NPC_TILE -> WireDrawList.ANCHOR_NPC_TILE;
+            case PLAYER -> WireDrawList.ANCHOR_PLAYER;
+            case PLAYER_TILE -> WireDrawList.ANCHOR_PLAYER_TILE;
+            case TILE -> WireDrawList.ANCHOR_TILE;
+        };
+        int plane = anchor.plane() < 0 || anchor.plane() >= WireDrawList.ANY_PLANE ? WireDrawList.ANY_PLANE
+                : anchor.plane();
+        return new WireDrawList.Anchor(kind, plane, anchor.id(), anchor.check(), anchor.dx(), anchor.dy(),
+                anchor.lift());
     }
 
     /**
@@ -231,8 +308,8 @@ public final class DrawList {
         int height = image.getHeight();
         place = packer.place(width, height);
         if (place == null) {
-            warnOnce(false, "The draw list's sprite atlas is full; new sprites aren't drawn until the native hook "
-                    + "reconnects");
+            warnOnce("The draw list's sprite atlas is full; new sprites and characters aren't drawn until the native "
+                    + "hook reconnects");
             return null;
         }
         placed.put(image, place);
@@ -273,20 +350,33 @@ public final class DrawList {
     }
 
     /**
+     * A line width as the hook takes it.
+     *
+     * @param width the width in the client's pixels
+     * @return the width in sixteenths of a pixel, held to what the hook's field takes
+     */
+    private static int sixteenths(float width) {
+        return Math.round(Math.max(0, Math.min(width * 16, MAX_SIDE)));
+    }
+
+    /**
+     * A pixel offset held to what the hook's field takes.
+     *
+     * @param offset the offset
+     * @return the offset, no further than 32767 either way
+     */
+    private static int offset(int offset) {
+        return Math.max(-MAX_OFFSET, Math.min(offset, MAX_OFFSET));
+    }
+
+    /**
      * Logs a warning the first time it comes up.
      *
-     * @param items   whether it is the item cap's warning rather than the atlas's
      * @param message the warning
      */
-    private void warnOnce(boolean items, String message) {
-        if (items ? warnedItems : warnedAtlas) {
-            return;
+    private void warnOnce(String message) {
+        if (warned.add(message)) {
+            log.warning(message);
         }
-        if (items) {
-            warnedItems = true;
-        } else {
-            warnedAtlas = true;
-        }
-        log.warning(message);
     }
 }

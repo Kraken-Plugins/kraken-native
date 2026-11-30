@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.awt.Color;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -18,15 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The tile areas NPC Indicators gives the draw list for each tile style: the same tiles its overlay outlines.
+ * The tile areas NPC Indicators draws for each tile style, and its respawn countdown.
  */
 class NpcDrawItemsTest {
 
     private static final Color STROKE = Color.CYAN;
     private static final Color FILL = new Color(0, 255, 255, 20);
 
-    private final Anchor drawn = new Anchor(Anchor.Kind.NPC, 5, 1000, 0, 0, 0);
-    private final Anchor server = new Anchor(Anchor.Kind.NPC_TILE, 5, 1000, 0, 0, 0);
+    private final Anchor drawn = new Anchor(Anchor.Kind.NPC, 5, 1000, Anchor.ANY_PLANE, 0, 0, 0);
+    private final Anchor server = new Anchor(Anchor.Kind.NPC_TILE, 5, 1000, Anchor.ANY_PLANE, 0, 0, 0);
     private Client client;
 
     @BeforeEach
@@ -74,6 +75,26 @@ class NpcDrawItemsTest {
     @Test
     void noTileStyleDrawsNoTiles() {
         assertTrue(items(styles(false, false, false, false), 1).isEmpty());
+    }
+
+    @Test
+    void aHullAloneDrawsNoTiles() {
+        HighlightedNpc hull = HighlightedNpc.builder()
+                .npc(new NPC(client, 5, 0, 5))
+                .highlightColor(STROKE)
+                .fillColor(FILL)
+                .hull(true)
+                .build();
+        assertTrue(NpcIndicatorsPlugin.tileItems(hull, drawn, server, 1, STROKE, FILL, 2f).isEmpty(),
+                "the game draws the hull");
+    }
+
+    @Test
+    void theRespawnCountdownRunsBetweenTicksAndStopsAtZero() {
+        Instant tick = Instant.ofEpochMilli(10_000);
+        assertEquals(3.0, NpcIndicatorsPlugin.secondsUntilRespawn(5, null, tick), 1e-9, "five ticks of 0.6 seconds");
+        assertEquals(2.7, NpcIndicatorsPlugin.secondsUntilRespawn(5, tick, tick.plusMillis(300)), 1e-9);
+        assertEquals(0.0, NpcIndicatorsPlugin.secondsUntilRespawn(0, tick, tick.plusMillis(300)), 1e-9);
     }
 
     /**

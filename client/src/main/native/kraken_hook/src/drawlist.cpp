@@ -27,10 +27,13 @@ constexpr int SLOTS = 4;                 // batches waiting for their present
 constexpr int32_t MAX_SCENE = 4096;      // tiles a scene can span; more reads as corrupt
 constexpr int32_t MAX_SCREEN = 16384;    // pixels a window or canvas can span
 constexpr uint16_t MAX_TILE_SPAN = 64;   // tiles a tile area can span
+constexpr int64_t MAX_LOCAL = 1 << 21;   // local units a point can lie from the scene's corner, either way
 constexpr float FILL_HALF_WIDTH = 1.0e6f; // a half width no fill pixel is near the edge of
 constexpr float MITER_LIMIT = 4.0f;
+constexpr float NEAR_DEPTH = 50.0f;      // lines are cut this far in front of the camera, in local units
 constexpr float WHITE_UV = (DRAW_ATLAS_WHITE / 2.0f) / DRAW_ATLAS_SIZE; // the middle of the white corner
 constexpr size_t ATLAS_ROW = DRAW_ATLAS_SIZE * 4;
+constexpr uint32_t OPAQUE_WHITE = 0xffffffffu;
 
 /**
  * Where the client keeps what the items are resolved against, from the handshake, in the block's
@@ -70,23 +73,37 @@ struct Layout {
     uint32_t canvasHeight;
     uint32_t screenWidth;
     uint32_t screenHeight;
+    uint32_t players;        // World: hash map of index -> Player*
+    uint32_t baseX;          // World: the world tile of the scene's south-west corner
+    uint32_t baseZ;
 };
 
 /**
- * One item of a DRAW_LIST command.
+ * Where an item sits: an actor by its index and what tells it apart from a later one at that index
+ * (an NPC's creation cycle, the low half of a player's address), or a world tile and its plane.
  */
-struct Item {
+struct Anchor {
     uint8_t kind = 0;
-    uint8_t anchor = 0;
-    uint32_t index = 0;
-    int32_t spawnCycle = 0;
+    uint8_t plane = ANCHOR_ANY_PLANE;
+    int32_t id = 0;
+    int32_t check = 0;
     int32_t dx = 0;          // the shift from the anchor in local units
     int32_t dy = 0;
     int32_t lift = 0;        // how far above the ground, in local units
-    uint16_t sizeX = 0;      // DRAW_TILE_AREA: the area in tiles, its colours and stroke width
+};
+
+/**
+ * One item of a DRAW_LIST command. A path's points and a text's glyphs are in the list's own arrays,
+ * count of them from first on.
+ */
+struct Item {
+    uint8_t kind = 0;
+    Anchor anchor;
+    Anchor to;               // DRAW_LINE: the other end
+    uint16_t sizeX = 0;      // DRAW_TILE_AREA: the area in tiles
     uint16_t sizeY = 0;
-    uint32_t stroke = 0;
-    uint32_t fill = 0;
+    uint32_t stroke = 0;     // a shape's line colour, or a text's colour, ARGB
+    uint32_t fill = 0;       // a shape's fill colour, ARGB
     uint16_t strokeWidth = 0;
     uint16_t atlasX = 0;     // DRAW_SPRITE: the sprite's place in the atlas and its offset from the anchor
     uint16_t atlasY = 0;
@@ -94,13 +111,41 @@ struct Item {
     uint16_t atlasH = 0;
     int16_t offsetX = 0;
     int16_t offsetY = 0;
+    uint8_t closed = 0;      // DRAW_PATH: whether the last point joins the first
+    uint8_t effect = 0;      // DRAW_TEXT: what is drawn behind it, and how far from it
+    uint8_t effectOffset = 0;
+    uint32_t first = 0;
+    uint32_t count = 0;
 };
 
 /**
- * The items a DRAW_LIST sent, and the atlas version its sprites need.
+ * A point of a path: its shift from the path's anchor in local units.
+ */
+struct PathPoint {
+    int32_t dx;
+    int32_t dy;
+};
+
+/**
+ * One character of a text: its image in the atlas and its place relative to the text's anchor, in
+ * framebuffer pixels.
+ */
+struct Glyph {
+    uint16_t atlasX;
+    uint16_t atlasY;
+    uint16_t width;
+    uint16_t height;
+    int16_t x;
+    int16_t y;
+};
+
+/**
+ * The items a DRAW_LIST sent, and the atlas version its sprites and glyphs need.
  */
 struct List {
     std::vector<Item> items;
+    std::vector<PathPoint> points;
+    std::vector<Glyph> glyphs;
     uint32_t atlasVersion = 0;
 };
 
@@ -125,7 +170,7 @@ struct Camera {
 };
 
 /**
- * The top-level world's scene as the ground lookup needs it.
+ * The top-level world's scene as the ground lookup needs it, and the world tile of its corner.
  */
 struct Ground {
     uint64_t scene;
@@ -136,6 +181,8 @@ struct Ground {
     int32_t width;
     int32_t height;
     int32_t plane;
+    int32_t baseX;
+    int32_t baseZ;
 };
 
 /**
@@ -144,6 +191,26 @@ struct Ground {
 struct ScreenPoint {
     float x;
     float y;
+};
+
+/**
+ * A point as the camera sees it: across, down and away from the eye, in local units.
+ */
+struct ViewPoint {
+    float right;
+    float down;
+    float depth;
+};
+
+/**
+ * The actor the last anchor named, so items sharing an actor look it up once.
+ */
+struct ActorCache {
+    bool valid = false;
+    bool player = false;
+    int32_t id = 0;
+    int32_t check = 0;
+    uint64_t actor = 0;
 };
 
 Layout g_layout;                  // written once, before g_ready
@@ -157,6 +224,10 @@ std::atomic<bool> g_hasPending{false};
 // Game thread only.
 List g_list;
 Batch g_build;
+std::vector<ScreenPoint> g_points; // a path's points on the screen, and the two sides of its stroke
+std::vector<ScreenPoint> g_inner;
+std::vector<ScreenPoint> g_outer;
+std::vector<ViewPoint> g_view;
 
 // Batches waiting for their present; seq 0 marks a slot empty or taken.
 SRWLOCK g_slotLock = SRWLOCK_INIT;
@@ -269,8 +340,44 @@ bool readCamera(uint64_t client, uint64_t scene, Camera &c) {
 }
 
 /**
- * Projects a point of the top-level scene with CameraProjection.project's arithmetic, kept in floats
- * rather than truncated to whole pixels, so a point moves smoothly.
+ * Turns a point of the top-level scene to face the camera, with the first half of
+ * CameraProjection.project's arithmetic.
+ *
+ * @param c      the camera
+ * @param x      the local x
+ * @param north  the local y (north)
+ * @param height the height (more negative is higher)
+ * @return the point as the camera sees it
+ */
+ViewPoint toView(const Camera &c, float x, float north, float height) {
+    float dx = x - c.eyeX;
+    float dy = height - c.eyeY;
+    float dz = north - c.eyeZ;
+    float right = c.cosYaw * dx + c.sinYaw * dz;
+    float forward = c.cosYaw * dz - c.sinYaw * dx;
+    return {right, c.cosPitch * dy - c.sinPitch * forward, c.sinPitch * dy + c.cosPitch * forward};
+}
+
+/**
+ * Puts a point the camera sees on the screen, with the second half of CameraProjection.project's
+ * arithmetic, kept in floats rather than truncated to whole pixels, so a point moves smoothly.
+ *
+ * @param c   the camera
+ * @param v   the point as the camera sees it
+ * @param out receives the point in window pixels
+ * @return false if the point is at or behind the camera
+ */
+bool toScreen(const Camera &c, const ViewPoint &v, ScreenPoint &out) {
+    if (!(v.depth > 0)) {
+        return false;
+    }
+    out.x = c.scale * v.right / v.depth + c.centerX;
+    out.y = c.scale * v.down / v.depth + c.centerY;
+    return std::isfinite(out.x) && std::isfinite(out.y);
+}
+
+/**
+ * Projects a point of the top-level scene.
  *
  * @param c      the camera
  * @param x      the local x
@@ -280,23 +387,11 @@ bool readCamera(uint64_t client, uint64_t scene, Camera &c) {
  * @return false if the point is at or behind the camera
  */
 bool project(const Camera &c, float x, float north, float height, ScreenPoint &out) {
-    float dx = x - c.eyeX;
-    float dy = height - c.eyeY;
-    float dz = north - c.eyeZ;
-    float right = c.cosYaw * dx + c.sinYaw * dz;
-    float forward = c.cosYaw * dz - c.sinYaw * dx;
-    float down = c.cosPitch * dy - c.sinPitch * forward;
-    float depth = c.sinPitch * dy + c.cosPitch * forward;
-    if (!(depth > 0)) {
-        return false;
-    }
-    out.x = c.scale * right / depth + c.centerX;
-    out.y = c.scale * down / depth + c.centerY;
-    return std::isfinite(out.x) && std::isfinite(out.y);
+    return toScreen(c, toView(c, x, north, height), out);
 }
 
 /**
- * Reads the top-level world's scene and plane.
+ * Reads the top-level world's scene, plane and base tile.
  *
  * @param world the top-level World*
  * @param g     receives the scene
@@ -316,6 +411,8 @@ bool readGround(uint64_t world, Ground &g) {
     g.width = readI32(world + l.width, 0);
     g.height = readI32(world + l.height, 0);
     g.plane = readI32(world + l.plane, -1);
+    g.baseX = readI32(world + l.baseX, INT_MIN);
+    g.baseZ = readI32(world + l.baseZ, INT_MIN);
     return g.heights != 0 && g.sizeX > 0 && g.sizeX <= MAX_SCENE && g.sizeZ > 0 && g.sizeZ <= MAX_SCENE
            && g.width > 0 && g.width <= MAX_SCENE && g.height > 0 && g.height <= MAX_SCENE && g.plane >= 0
            && g.plane <= 3;
@@ -371,62 +468,105 @@ int32_t groundHeight(const Ground &g, int32_t fx, int32_t fz, int32_t plane) {
 }
 
 /**
- * The NPC an item is anchored to, if the top-level world still holds it.
+ * The height a point of an item is drawn at: the ground under it, looked up just inside the scene
+ * for a point past its edge, as Perspective.getCanvasTileAreaPoly does, less the item's lift.
+ *
+ * @param g    the scene
+ * @param x    the local x
+ * @param y    the local y (north)
+ * @param lift how far above the ground
+ * @return the height (more negative is higher)
+ */
+float liftedHeight(const Ground &g, int32_t x, int32_t y, int32_t lift) {
+    int32_t groundX = std::clamp(x, 0, g.width * 128 - 1);
+    int32_t groundY = std::clamp(y, 0, g.height * 128 - 1);
+    return static_cast<float>(groundHeight(g, groundX, groundY, g.plane)) - static_cast<float>(lift);
+}
+
+/**
+ * The actor an anchor names, if the top-level world still holds it: the NPC at its index created on
+ * its cycle, or the player at its index and address.
  *
  * @param world the top-level World*
- * @param item  the item
- * @return the Npc*, or 0 if its index is empty or holds another NPC
+ * @param a     the anchor, of an actor kind
+ * @param cache the last actor looked up, which is reused if the anchor names it again
+ * @return the actor, or 0 if its index is empty or holds another actor
  */
-uint64_t findNpc(uint64_t world, const Item &item) {
-    uint64_t npc = hashGet(world + g_layout.npcs, static_cast<int32_t>(item.index));
-    if (npc == 0 || readI32(npc + g_layout.spawnCycle, ~item.spawnCycle) != item.spawnCycle) {
-        return 0;
+uint64_t findActor(uint64_t world, const Anchor &a, ActorCache &cache) {
+    bool player = a.kind == ANCHOR_PLAYER || a.kind == ANCHOR_PLAYER_TILE;
+    if (cache.valid && cache.player == player && cache.id == a.id && cache.check == a.check) {
+        return cache.actor;
     }
-    return npc;
+    uint64_t actor = hashGet(world + (player ? g_layout.players : g_layout.npcs), a.id);
+    if (actor != 0) {
+        bool same = player ? static_cast<uint32_t>(actor) == static_cast<uint32_t>(a.check)
+                           : readI32(actor + g_layout.spawnCycle, ~a.check) == a.check;
+        if (!same) {
+            actor = 0;
+        }
+    }
+    cache = {true, player, a.id, a.check, actor};
+    return actor;
 }
 
 /**
- * An item's point in local units, shifted by its dx and dy: the NPC's fine position, or the centre of
- * the tile the server put it on.
+ * An anchor's point in local units, shifted by its dx and dy: an actor's fine position, the centre of
+ * the tile the server put it on, or the centre of a world tile on the plane the frame shows.
  *
- * @param npc  the Npc*
- * @param item the item
- * @param x    receives the local x
- * @param y    receives the local y (north)
- * @return false if the position can't be read
+ * @param world the top-level World*
+ * @param g     the scene
+ * @param a     the anchor
+ * @param cache the last actor looked up
+ * @param x     receives the local x
+ * @param y     receives the local y (north)
+ * @return false if the actor is gone, the tile is on another plane or the point is outside the scene
  */
-bool anchorPoint(uint64_t npc, const Item &item, int32_t &x, int32_t &y) {
+bool anchorPoint(uint64_t world, const Ground &g, const Anchor &a, ActorCache &cache, int32_t &x, int32_t &y) {
     const Layout &l = g_layout;
-    if (item.anchor == ANCHOR_NPC) {
-        x = readI32(npc + l.fineX, INT_MIN);
-        y = readI32(npc + l.fineZ, INT_MIN);
-        if (x == INT_MIN || y == INT_MIN) {
+    int64_t px = 0;
+    int64_t py = 0;
+    if (a.kind == ANCHOR_TILE) {
+        if ((a.plane != ANCHOR_ANY_PLANE && a.plane != g.plane) || g.baseX == INT_MIN || g.baseZ == INT_MIN) {
             return false;
         }
+        int64_t tx = static_cast<int64_t>(a.id) - g.baseX;
+        int64_t tz = static_cast<int64_t>(a.check) - g.baseZ;
+        if (tx < 0 || tz < 0 || tx >= g.width || tz >= g.height) {
+            return false;
+        }
+        px = tx * 128 + 64;
+        py = tz * 128 + 64;
     } else {
-        int32_t tx = readI32(npc + l.pathX, -1);
-        int32_t tz = readI32(npc + l.pathZ, -1);
-        if (tx < 0 || tz < 0 || tx >= MAX_SCENE || tz >= MAX_SCENE) {
+        uint64_t actor = findActor(world, a, cache);
+        if (actor == 0) {
             return false;
         }
-        x = tx * 128 + 64;
-        y = tz * 128 + 64;
+        if (a.kind == ANCHOR_NPC || a.kind == ANCHOR_PLAYER) {
+            int32_t fx = readI32(actor + l.fineX, INT_MIN);
+            int32_t fz = readI32(actor + l.fineZ, INT_MIN);
+            if (fx == INT_MIN || fz == INT_MIN) {
+                return false;
+            }
+            px = fx;
+            py = fz;
+        } else {
+            int32_t tx = readI32(actor + l.pathX, -1);
+            int32_t tz = readI32(actor + l.pathZ, -1);
+            if (tx < 0 || tz < 0 || tx >= MAX_SCENE || tz >= MAX_SCENE) {
+                return false;
+            }
+            px = static_cast<int64_t>(tx) * 128 + 64;
+            py = static_cast<int64_t>(tz) * 128 + 64;
+        }
     }
-    x += item.dx;
-    y += item.dy;
+    px += a.dx;
+    py += a.dy;
+    if (px < 0 || py < 0 || (px >> 7) >= g.width || (py >> 7) >= g.height) {
+        return false;
+    }
+    x = static_cast<int32_t>(px);
+    y = static_cast<int32_t>(py);
     return true;
-}
-
-/**
- * Whether a point lies in the world's scene, as WorldView.contains bounds it.
- *
- * @param g the scene
- * @param x the local x
- * @param y the local y
- * @return true if it does
- */
-bool inScene(const Ground &g, int32_t x, int32_t y) {
-    return x >= 0 && y >= 0 && (x >> 7) < g.width && (y >> 7) < g.height;
 }
 
 /**
@@ -441,6 +581,17 @@ uint32_t premultiply(uint32_t argb) {
     uint32_t g = ((argb >> 8 & 0xff) * a + 127) / 255;
     uint32_t b = ((argb & 0xff) * a + 127) / 255;
     return r | g << 8 | b << 16 | a << 24;
+}
+
+/**
+ * A line's half width in window pixels.
+ *
+ * @param c           the camera
+ * @param strokeWidth the width in sixteenths of a canvas pixel
+ * @return half the width
+ */
+float halfWidthOf(const Camera &c, uint16_t strokeWidth) {
+    return strokeWidth / 16.0f * c.windowPerCanvas / 2.0f;
 }
 
 /**
@@ -474,24 +625,37 @@ ScreenPoint direction(ScreenPoint from, ScreenPoint to) {
 }
 
 /**
- * Adds the outline of a closed polygon as triangles: a miter-joined band reaching one pixel past the
- * line's half width on both sides, which the fragment shader fades out for anti-aliasing.
+ * Adds a line through points as triangles: a miter-joined band reaching one pixel past the line's
+ * half width on both sides, which the fragment shader fades out for anti-aliasing. A closed line joins
+ * its last point to its first; an open one ends square.
  *
  * @param out       the vertices
- * @param points    the polygon's corners
+ * @param points    the points
  * @param n         how many
+ * @param closed    whether the last point joins the first
  * @param halfWidth the line's half width in window pixels
  * @param colour    premultiplied RGBA
  */
-void strokePolygon(std::vector<Vertex> &out, const ScreenPoint *points, int n, float halfWidth, uint32_t colour) {
-    constexpr int MAX_CORNERS = 8;
-    ScreenPoint inner[MAX_CORNERS];
-    ScreenPoint outer[MAX_CORNERS];
+void strokePath(std::vector<Vertex> &out, const ScreenPoint *points, size_t n, bool closed, float halfWidth,
+                uint32_t colour) {
+    if (n < 2) {
+        return;
+    }
+    if (n == 2) {
+        closed = false;
+    }
+    g_inner.resize(n);
+    g_outer.resize(n);
     float reach = halfWidth + 1.0f;
-    for (int i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++) {
         ScreenPoint p = points[i];
-        ScreenPoint in = direction(points[(i + n - 1) % n], p);
-        ScreenPoint on = direction(p, points[(i + 1) % n]);
+        bool hasIn = closed || i > 0;
+        bool hasOut = closed || i + 1 < n;
+        ScreenPoint in = hasIn ? direction(points[(i + n - 1) % n], p) : ScreenPoint{0.0f, 0.0f};
+        ScreenPoint on = hasOut ? direction(p, points[(i + 1) % n]) : in;
+        if (!hasIn) {
+            in = on;
+        }
         ScreenPoint n0{-in.y, in.x};
         ScreenPoint n1{-on.y, on.x};
         ScreenPoint miter{n0.x + n1.x, n0.y + n1.y};
@@ -503,24 +667,87 @@ void strokePolygon(std::vector<Vertex> &out, const ScreenPoint *points, int n, f
         }
         float cosine = std::max(miter.x * n1.x + miter.y * n1.y, 1.0f / MITER_LIMIT);
         float extent = reach / cosine;
-        outer[i] = {p.x + miter.x * extent, p.y + miter.y * extent};
-        inner[i] = {p.x - miter.x * extent, p.y - miter.y * extent};
+        g_outer[i] = {p.x + miter.x * extent, p.y + miter.y * extent};
+        g_inner[i] = {p.x - miter.x * extent, p.y - miter.y * extent};
     }
-    for (int i = 0; i < n; i++) {
-        int j = (i + 1) % n;
-        pushPlain(out, inner[i], colour, -reach, halfWidth);
-        pushPlain(out, outer[i], colour, reach, halfWidth);
-        pushPlain(out, outer[j], colour, reach, halfWidth);
-        pushPlain(out, inner[i], colour, -reach, halfWidth);
-        pushPlain(out, outer[j], colour, reach, halfWidth);
-        pushPlain(out, inner[j], colour, -reach, halfWidth);
+    size_t segments = closed ? n : n - 1;
+    for (size_t i = 0; i < segments; i++) {
+        size_t j = (i + 1) % n;
+        pushPlain(out, g_inner[i], colour, -reach, halfWidth);
+        pushPlain(out, g_outer[i], colour, reach, halfWidth);
+        pushPlain(out, g_outer[j], colour, reach, halfWidth);
+        pushPlain(out, g_inner[i], colour, -reach, halfWidth);
+        pushPlain(out, g_outer[j], colour, reach, halfWidth);
+        pushPlain(out, g_inner[j], colour, -reach, halfWidth);
     }
 }
 
 /**
+ * Adds a convex polygon's fill as a fan of triangles.
+ *
+ * @param out    the vertices
+ * @param points the polygon's corners
+ * @param n      how many
+ * @param colour premultiplied RGBA
+ */
+void fillPolygon(std::vector<Vertex> &out, const ScreenPoint *points, size_t n, uint32_t colour) {
+    for (size_t i = 1; i + 1 < n; i++) {
+        pushPlain(out, points[0], colour, 0.0f, FILL_HALF_WIDTH);
+        pushPlain(out, points[i], colour, 0.0f, FILL_HALF_WIDTH);
+        pushPlain(out, points[i + 1], colour, 0.0f, FILL_HALF_WIDTH);
+    }
+}
+
+/**
+ * Adds a line through points the camera sees, cutting it where it passes behind the camera: each
+ * stretch in front is stroked on its own.
+ *
+ * @param out       the vertices
+ * @param c         the camera
+ * @param view      the points as the camera sees them
+ * @param n         how many
+ * @param halfWidth the line's half width in window pixels
+ * @param colour    premultiplied RGBA
+ */
+void strokeClipped(std::vector<Vertex> &out, const Camera &c, const ViewPoint *view, size_t n, float halfWidth,
+                   uint32_t colour) {
+    g_points.clear();
+    auto flush = [&] {
+        strokePath(out, g_points.data(), g_points.size(), false, halfWidth, colour);
+        g_points.clear();
+    };
+    auto add = [&](const ViewPoint &v) {
+        ScreenPoint p{};
+        if (toScreen(c, v, p)) {
+            g_points.push_back(p);
+        }
+    };
+    auto cut = [](const ViewPoint &front, const ViewPoint &behind) {
+        float t = (front.depth - NEAR_DEPTH) / (front.depth - behind.depth);
+        return ViewPoint{front.right + (behind.right - front.right) * t, front.down + (behind.down - front.down) * t,
+                         NEAR_DEPTH};
+    };
+    for (size_t i = 0; i < n; i++) {
+        bool visible = view[i].depth >= NEAR_DEPTH;
+        if (i > 0) {
+            bool before = view[i - 1].depth >= NEAR_DEPTH;
+            if (before && !visible) {
+                add(cut(view[i - 1], view[i]));
+                flush();
+            } else if (!before && visible) {
+                add(cut(view[i], view[i - 1]));
+            }
+        }
+        if (visible) {
+            add(view[i]);
+        }
+    }
+    flush();
+}
+
+/**
  * Adds a tile area: its outline, then its fill over it, as OverlayUtil.renderPolygon draws them. The
- * corners follow the ground, each looked up just inside the scene, as
- * Perspective.getCanvasTileAreaPoly does.
+ * corners follow the ground, each looked up just inside the scene.
  *
  * @param out  the vertices
  * @param c    the camera
@@ -534,33 +761,181 @@ void tileArea(std::vector<Vertex> &out, const Camera &c, const Ground &g, const 
     int32_t halfY = item.sizeY * 128 / 2;
     int32_t corners[4][2] = {{x - halfX, y - halfY}, {x + halfX, y - halfY}, {x + halfX, y + halfY},
                              {x - halfX, y + halfY}};
-    int32_t lastX = g.width * 128 - 1;
-    int32_t lastY = g.height * 128 - 1;
     ScreenPoint points[4];
     for (int i = 0; i < 4; i++) {
-        int32_t groundX = std::clamp(corners[i][0], 0, lastX);
-        int32_t groundY = std::clamp(corners[i][1], 0, lastY);
-        float height = static_cast<float>(groundHeight(g, groundX, groundY, g.plane) - item.lift);
+        float height = liftedHeight(g, corners[i][0], corners[i][1], item.anchor.lift);
         if (!project(c, static_cast<float>(corners[i][0]), static_cast<float>(corners[i][1]), height, points[i])) {
             return;
         }
     }
     uint32_t stroke = premultiply(item.stroke);
-    float halfWidth = item.strokeWidth / 16.0f * c.windowPerCanvas / 2.0f;
+    float halfWidth = halfWidthOf(c, item.strokeWidth);
     if (stroke != 0 && halfWidth > 0) {
-        strokePolygon(out, points, 4, halfWidth, stroke);
+        strokePath(out, points, 4, true, halfWidth, stroke);
     }
     uint32_t fill = premultiply(item.fill);
     if (fill != 0) {
-        for (int i : {0, 1, 2, 0, 2, 3}) {
-            pushPlain(out, points[i], fill, 0.0f, FILL_HALF_WIDTH);
-        }
+        fillPolygon(out, points, 4, fill);
     }
 }
 
 /**
- * Adds a sprite: two triangles whose corners sit on the projected point and carry their offset from
- * it, so the present can place them on whole framebuffer pixels.
+ * Adds a path: a line through points on the ground around its anchor. A closed path is outlined and
+ * then filled, unless a point is behind the camera, which leaves it out; an open path is cut there.
+ *
+ * @param out  the vertices
+ * @param c    the camera
+ * @param g    the scene
+ * @param item the item
+ * @param list the list holding its points
+ * @param x    the anchor's local x
+ * @param y    the anchor's local y
+ */
+void path(std::vector<Vertex> &out, const Camera &c, const Ground &g, const Item &item, const List &list, int32_t x,
+          int32_t y) {
+    g_view.clear();
+    for (uint32_t i = 0; i < item.count; i++) {
+        const PathPoint &p = list.points[item.first + i];
+        int64_t px = std::clamp(static_cast<int64_t>(x) + p.dx, -MAX_LOCAL, MAX_LOCAL);
+        int64_t py = std::clamp(static_cast<int64_t>(y) + p.dy, -MAX_LOCAL, MAX_LOCAL);
+        float height = liftedHeight(g, static_cast<int32_t>(px), static_cast<int32_t>(py), item.anchor.lift);
+        g_view.push_back(toView(c, static_cast<float>(px), static_cast<float>(py), height));
+    }
+    uint32_t stroke = premultiply(item.stroke);
+    float halfWidth = halfWidthOf(c, item.strokeWidth);
+    bool lined = stroke != 0 && halfWidth > 0;
+    if (!item.closed) {
+        if (lined) {
+            strokeClipped(out, c, g_view.data(), g_view.size(), halfWidth, stroke);
+        }
+        return;
+    }
+    g_points.resize(g_view.size());
+    for (size_t i = 0; i < g_view.size(); i++) {
+        if (!toScreen(c, g_view[i], g_points[i])) {
+            return;
+        }
+    }
+    // strokePath fills g_inner and g_outer, not g_points, so the points stay put for the fill
+    if (lined) {
+        strokePath(out, g_points.data(), g_points.size(), true, halfWidth, stroke);
+    }
+    uint32_t fill = premultiply(item.fill);
+    if (fill != 0) {
+        fillPolygon(out, g_points.data(), g_points.size(), fill);
+    }
+}
+
+/**
+ * Adds a straight line between two points, each lifted above the ground under it, cut where it passes
+ * behind the camera.
+ *
+ * @param out  the vertices
+ * @param c    the camera
+ * @param g    the scene
+ * @param item the item
+ * @param x    one end's local x
+ * @param y    its local y
+ * @param toX  the other end's local x
+ * @param toY  its local y
+ */
+void line(std::vector<Vertex> &out, const Camera &c, const Ground &g, const Item &item, int32_t x, int32_t y,
+          int32_t toX, int32_t toY) {
+    uint32_t colour = premultiply(item.stroke);
+    float halfWidth = halfWidthOf(c, item.strokeWidth);
+    if (colour == 0 || !(halfWidth > 0)) {
+        return;
+    }
+    ViewPoint ends[2] = {
+            toView(c, static_cast<float>(x), static_cast<float>(y), liftedHeight(g, x, y, item.anchor.lift)),
+            toView(c, static_cast<float>(toX), static_cast<float>(toY), liftedHeight(g, toX, toY, item.to.lift))};
+    strokeClipped(out, c, ends, 2, halfWidth, colour);
+}
+
+/**
+ * Adds an image from the atlas: two triangles whose corners sit on a projected point and carry their
+ * offset from it, so the present can place them on whole framebuffer pixels.
+ *
+ * @param out     the vertices
+ * @param at      the projected point, in window pixels
+ * @param atlasX  the image's left edge in the atlas
+ * @param atlasY  its top edge
+ * @param width   its width
+ * @param height  its height
+ * @param offsetX its left edge relative to the point, in framebuffer pixels
+ * @param offsetY its top edge relative to the point
+ * @param colour  premultiplied RGBA the image is multiplied by
+ */
+void image(std::vector<Vertex> &out, ScreenPoint at, uint16_t atlasX, uint16_t atlasY, uint16_t width,
+           uint16_t height, float offsetX, float offsetY, uint32_t colour) {
+    constexpr float SIZE = static_cast<float>(DRAW_ATLAS_SIZE);
+    float u0 = atlasX / SIZE;
+    float v0 = atlasY / SIZE;
+    float u1 = (atlasX + width) / SIZE;
+    float v1 = (atlasY + height) / SIZE;
+    float x1 = offsetX + width;
+    float y1 = offsetY + height;
+    Vertex corners[4] = {{at.x, at.y, offsetX, offsetY, u0, v0, colour, 0.0f, -1.0f},
+                         {at.x, at.y, x1, offsetY, u1, v0, colour, 0.0f, -1.0f},
+                         {at.x, at.y, x1, y1, u1, v1, colour, 0.0f, -1.0f},
+                         {at.x, at.y, offsetX, y1, u0, v1, colour, 0.0f, -1.0f}};
+    for (int i : {0, 1, 2, 0, 2, 3}) {
+        out.push_back(corners[i]);
+    }
+}
+
+/**
+ * Adds a text's glyphs, shifted and tinted.
+ *
+ * @param out    the vertices
+ * @param at     the text's projected anchor
+ * @param item   the item
+ * @param list   the list holding its glyphs
+ * @param dx     the shift right, in framebuffer pixels
+ * @param dy     the shift down
+ * @param colour premultiplied RGBA
+ */
+void glyphs(std::vector<Vertex> &out, ScreenPoint at, const Item &item, const List &list, float dx, float dy,
+            uint32_t colour) {
+    for (uint32_t i = 0; i < item.count; i++) {
+        const Glyph &glyph = list.glyphs[item.first + i];
+        image(out, at, glyph.atlasX, glyph.atlasY, glyph.width, glyph.height, glyph.x + dx, glyph.y + dy, colour);
+    }
+}
+
+/**
+ * Adds a text at its anchor's place on the screen: its effect in black, as opaque as the text, then
+ * the text over it.
+ *
+ * @param out  the vertices
+ * @param c    the camera
+ * @param g    the scene
+ * @param item the item
+ * @param list the list holding its glyphs
+ * @param x    the anchor's local x
+ * @param y    the anchor's local y
+ */
+void text(std::vector<Vertex> &out, const Camera &c, const Ground &g, const Item &item, const List &list, int32_t x,
+          int32_t y) {
+    ScreenPoint at{};
+    if (!project(c, static_cast<float>(x), static_cast<float>(y), liftedHeight(g, x, y, item.anchor.lift), at)) {
+        return;
+    }
+    uint32_t black = premultiply(item.stroke & 0xff000000u);
+    float reach = item.effectOffset;
+    if (item.effect == TEXT_EFFECT_SHADOW) {
+        glyphs(out, at, item, list, reach, reach, black);
+    } else if (item.effect == TEXT_EFFECT_OUTLINE) {
+        glyphs(out, at, item, list, 0.0f, reach, black);
+        glyphs(out, at, item, list, 0.0f, -reach, black);
+        glyphs(out, at, item, list, reach, 0.0f, black);
+        glyphs(out, at, item, list, -reach, 0.0f, black);
+    }
+    glyphs(out, at, item, list, 0.0f, 0.0f, premultiply(item.stroke));
+}
+
+/**
+ * Adds a sprite at its anchor's place on the screen.
  *
  * @param out  the vertices
  * @param c    the camera
@@ -571,32 +946,26 @@ void tileArea(std::vector<Vertex> &out, const Camera &c, const Ground &g, const 
  */
 void sprite(std::vector<Vertex> &out, const Camera &c, const Ground &g, const Item &item, int32_t x, int32_t y) {
     ScreenPoint at{};
-    float height = static_cast<float>(groundHeight(g, x, y, g.plane) - item.lift);
-    if (!project(c, static_cast<float>(x), static_cast<float>(y), height, at)) {
+    if (!project(c, static_cast<float>(x), static_cast<float>(y), liftedHeight(g, x, y, item.anchor.lift), at)) {
         return;
     }
-    constexpr float SIZE = static_cast<float>(DRAW_ATLAS_SIZE);
-    float u0 = item.atlasX / SIZE;
-    float v0 = item.atlasY / SIZE;
-    float u1 = (item.atlasX + item.atlasW) / SIZE;
-    float v1 = (item.atlasY + item.atlasH) / SIZE;
-    float x0 = item.offsetX;
-    float y0 = item.offsetY;
-    float x1 = x0 + item.atlasW;
-    float y1 = y0 + item.atlasH;
-    Vertex corners[4] = {{at.x, at.y, x0, y0, u0, v0, 0xffffffffu, 0.0f, -1.0f},
-                         {at.x, at.y, x1, y0, u1, v0, 0xffffffffu, 0.0f, -1.0f},
-                         {at.x, at.y, x1, y1, u1, v1, 0xffffffffu, 0.0f, -1.0f},
-                         {at.x, at.y, x0, y1, u0, v1, 0xffffffffu, 0.0f, -1.0f}};
-    for (int i : {0, 1, 2, 0, 2, 3}) {
-        out.push_back(corners[i]);
-    }
+    image(out, at, item.atlasX, item.atlasY, item.atlasW, item.atlasH, item.offsetX, item.offsetY, OPAQUE_WHITE);
 }
 
 /**
- * Resolves every item against the frame's state into a batch: the tile areas first, then the sprites
- * over them. An item whose NPC is gone, whose point is outside the scene or behind the camera, adds
- * nothing.
+ * Whether an item is drawn from the atlas, and so goes over the shapes and waits for the atlas.
+ *
+ * @param kind the item's kind
+ * @return true for a sprite or a text
+ */
+bool usesAtlas(uint8_t kind) {
+    return kind == DRAW_SPRITE || kind == DRAW_TEXT;
+}
+
+/**
+ * Resolves every item against the frame's state into a batch: the shapes first, then the sprites and
+ * texts over them. An item whose actor is gone, whose tile is on another plane, or whose point is
+ * outside the scene or behind the camera, adds nothing.
  *
  * @param b the batch, empty
  */
@@ -613,31 +982,44 @@ void build(Batch &b) {
     }
     b.screenWidth = c.screenWidth;
     b.screenHeight = c.screenHeight;
-    for (uint8_t pass : {DRAW_TILE_AREA, DRAW_SPRITE}) {
-        if (pass == DRAW_SPRITE) {
+    const List &list = g_list;
+    for (bool atlas : {false, true}) {
+        if (atlas) {
             b.spriteStart = b.vertices.size();
         }
-        uint32_t lastIndex = 0xffffffffu;
-        int32_t lastCycle = 0;
-        uint64_t npc = 0;
-        for (const Item &item : g_list.items) {
-            if (item.kind != pass) {
+        ActorCache cache;
+        for (const Item &item : list.items) {
+            if (usesAtlas(item.kind) != atlas) {
                 continue;
-            }
-            if (item.index != lastIndex || item.spawnCycle != lastCycle) {
-                npc = findNpc(world, item);
-                lastIndex = item.index;
-                lastCycle = item.spawnCycle;
             }
             int32_t x = 0;
             int32_t y = 0;
-            if (npc == 0 || !anchorPoint(npc, item, x, y) || !inScene(g, x, y)) {
+            if (!anchorPoint(world, g, item.anchor, cache, x, y)) {
                 continue;
             }
-            if (pass == DRAW_TILE_AREA) {
-                tileArea(b.vertices, c, g, item, x, y);
-            } else {
-                sprite(b.vertices, c, g, item, x, y);
+            switch (item.kind) {
+                case DRAW_TILE_AREA:
+                    tileArea(b.vertices, c, g, item, x, y);
+                    break;
+                case DRAW_PATH:
+                    path(b.vertices, c, g, item, list, x, y);
+                    break;
+                case DRAW_LINE: {
+                    int32_t toX = 0;
+                    int32_t toY = 0;
+                    if (anchorPoint(world, g, item.to, cache, toX, toY)) {
+                        line(b.vertices, c, g, item, x, y, toX, toY);
+                    }
+                    break;
+                }
+                case DRAW_SPRITE:
+                    sprite(b.vertices, c, g, item, x, y);
+                    break;
+                case DRAW_TEXT:
+                    text(b.vertices, c, g, item, list, x, y);
+                    break;
+                default:
+                    break;
             }
         }
     }
@@ -665,29 +1047,95 @@ void publish(Batch &b) {
 }
 
 /**
- * Reads one item of a DRAW_LIST command.
+ * Reads an anchor of a DRAW_LIST command.
+ *
+ * @param r the command's reader
+ * @param a receives the anchor
+ * @return false if it is malformed
+ */
+bool readAnchor(FrameReader &r, Anchor &a) {
+    return r.get(a.kind) && r.get(a.plane) && r.get(a.id) && r.get(a.check) && r.get(a.dx) && r.get(a.dy)
+           && r.get(a.lift) && a.kind <= ANCHOR_TILE;
+}
+
+/**
+ * Whether an image lies inside the atlas.
+ *
+ * @param x      its left edge
+ * @param y      its top edge
+ * @param width  its width
+ * @param height its height
+ * @return true if it has a size and fits
+ */
+bool inAtlas(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+    return width > 0 && height > 0 && static_cast<uint32_t>(x) + width <= DRAW_ATLAS_SIZE
+           && static_cast<uint32_t>(y) + height <= DRAW_ATLAS_SIZE;
+}
+
+/**
+ * Reads one item of a DRAW_LIST command, adding a path's points and a text's glyphs to the list.
  *
  * @param r    the command's reader
+ * @param list the list being read, which receives the points and glyphs
  * @param item receives the item
  * @return false if it is malformed
  */
-bool readItem(FrameReader &r, Item &item) {
-    if (!r.get(item.kind) || !r.get(item.anchor) || !r.get(item.index) || !r.get(item.spawnCycle)
-            || !r.get(item.dx) || !r.get(item.dy) || !r.get(item.lift) || item.anchor > ANCHOR_NPC_TILE) {
+bool readItem(FrameReader &r, List &list, Item &item) {
+    if (!r.get(item.kind) || !readAnchor(r, item.anchor)) {
         return false;
     }
-    if (item.kind == DRAW_TILE_AREA) {
-        return r.get(item.sizeX) && r.get(item.sizeY) && r.get(item.stroke) && r.get(item.fill)
-               && r.get(item.strokeWidth) && item.sizeX > 0 && item.sizeY > 0 && item.sizeX <= MAX_TILE_SPAN
-               && item.sizeY <= MAX_TILE_SPAN;
+    switch (item.kind) {
+        case DRAW_TILE_AREA:
+            return r.get(item.sizeX) && r.get(item.sizeY) && r.get(item.stroke) && r.get(item.fill)
+                   && r.get(item.strokeWidth) && item.sizeX > 0 && item.sizeY > 0 && item.sizeX <= MAX_TILE_SPAN
+                   && item.sizeY <= MAX_TILE_SPAN;
+        case DRAW_SPRITE:
+            return r.get(item.atlasX) && r.get(item.atlasY) && r.get(item.atlasW) && r.get(item.atlasH)
+                   && r.get(item.offsetX) && r.get(item.offsetY)
+                   && inAtlas(item.atlasX, item.atlasY, item.atlasW, item.atlasH);
+        case DRAW_PATH: {
+            uint16_t count = 0;
+            if (!r.get(item.closed) || !r.get(item.stroke) || !r.get(item.fill) || !r.get(item.strokeWidth)
+                    || !r.get(count) || count < 2 || count > MAX_PATH_POINTS
+                    || list.points.size() + list.glyphs.size() + count > MAX_DRAW_POINTS) {
+                return false;
+            }
+            item.first = static_cast<uint32_t>(list.points.size());
+            item.count = count;
+            for (uint16_t i = 0; i < count; i++) {
+                PathPoint p{};
+                if (!r.get(p.dx) || !r.get(p.dy)) {
+                    return false;
+                }
+                list.points.push_back(p);
+            }
+            return true;
+        }
+        case DRAW_LINE:
+            return readAnchor(r, item.to) && r.get(item.stroke) && r.get(item.strokeWidth);
+        case DRAW_TEXT: {
+            uint16_t count = 0;
+            if (!r.get(item.stroke) || !r.get(item.effect) || !r.get(item.effectOffset) || !r.get(count)
+                    || item.effect > TEXT_EFFECT_OUTLINE || count == 0 || count > MAX_TEXT_GLYPHS
+                    || list.points.size() + list.glyphs.size() + count > MAX_DRAW_POINTS) {
+                return false;
+            }
+            item.first = static_cast<uint32_t>(list.glyphs.size());
+            item.count = count;
+            for (uint16_t i = 0; i < count; i++) {
+                Glyph glyph{};
+                if (!r.get(glyph.atlasX) || !r.get(glyph.atlasY) || !r.get(glyph.width) || !r.get(glyph.height)
+                        || !r.get(glyph.x) || !r.get(glyph.y)
+                        || !inAtlas(glyph.atlasX, glyph.atlasY, glyph.width, glyph.height)) {
+                    return false;
+                }
+                list.glyphs.push_back(glyph);
+            }
+            return true;
+        }
+        default:
+            return false;
     }
-    if (item.kind == DRAW_SPRITE) {
-        return r.get(item.atlasX) && r.get(item.atlasY) && r.get(item.atlasW) && r.get(item.atlasH)
-               && r.get(item.offsetX) && r.get(item.offsetY) && item.atlasW > 0 && item.atlasH > 0
-               && static_cast<uint32_t>(item.atlasX) + item.atlasW <= DRAW_ATLAS_SIZE
-               && static_cast<uint32_t>(item.atlasY) + item.atlasH <= DRAW_ATLAS_SIZE;
-    }
-    return false;
 }
 
 } // namespace
@@ -702,7 +1150,7 @@ void install(FrameReader r) {
                           &l.fineZ, &l.pathX, &l.pathZ, &l.sizeX, &l.sizeZ, &l.tileSettings, &l.heights,
                           &l.cameraTrig, &l.cameraPos, &l.scale, &l.renderer, &l.viewport, &l.centerX,
                           &l.centerY, &l.offsetX, &l.offsetY, &l.canvasWidth, &l.canvasHeight, &l.screenWidth,
-                          &l.screenHeight};
+                          &l.screenHeight, &l.players, &l.baseX, &l.baseZ};
     for (uint32_t *field : fields) {
         if (!r.get(*field) || *field == NONE) {
             return;
@@ -763,7 +1211,7 @@ void command(FrameReader r) {
     }
     list.items.resize(count);
     for (Item &item : list.items) {
-        if (!readItem(r, item)) {
+        if (!readItem(r, list, item)) {
             return; // a malformed command changes nothing
         }
     }

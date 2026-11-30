@@ -175,10 +175,7 @@ public final class Bank {
         if (!actions.isSupported(MenuAction.WIDGET_CLOSE)) {
             return ActionResult.UNSUPPORTED;
         }
-        if (actions.closeInterface()) {
-            return ActionResult.SENT;
-        }
-        return actions.isAvailable() ? ActionResult.UNSUPPORTED : ActionResult.NOT_CONNECTED;
+        return actions.closeInterface() ? ActionResult.SENT : ActionResult.NOT_CONNECTED;
     }
 
     private ItemContainer bankItems() {

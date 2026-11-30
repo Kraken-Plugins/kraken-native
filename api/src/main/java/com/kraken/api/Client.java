@@ -172,8 +172,7 @@ public final class Client extends GameReader {
     private volatile BooleanSupplier focus = () -> false;
 
     /**
-     * The client's own highlights: model and tile outlines and fills drawn inside the 3D scene. Changes reach the
-     * client while its native hook is connected.
+     * The client's own highlights: model and tile outlines and fills drawn inside the 3D scene.
      */
     @Getter
     private final Highlights highlights;
@@ -187,8 +186,7 @@ public final class Client extends GameReader {
     private final MenuEdits menuEdits;
 
     /**
-     * Menu actions run without the menu, and the mouse click that goes with one. They reach the client while its
-     * native hook is connected.
+     * Menu actions run without the menu, and the mouse click that goes with one.
      */
     @Getter
     private final Actions actions;

@@ -29,8 +29,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * ({@link WorldHopperConfig#previousKey}, {@link WorldHopperConfig#nextKey}) hop to the previous or next world of the
  * same kind ({@link QuickHop}).
  *
- * <p>Hops work only while logged in and while the client's native hook is connected, since the clicks are menu
- * actions the hook runs. What the hopper is doing is in {@link #getStatus()}, and in the console.
+ * <p>Hops work only while logged in. The clicks are menu actions the native hook runs. What the hopper is doing is in
+ * {@link #getStatus()}, and in the console.
  *
  * <p>A session service: it lives in the session injector. Hops can be asked for from any thread; the work happens on
  * the client thread.
@@ -224,15 +224,11 @@ public class WorldHopper {
     /**
      * Whether a hop can start now, setting the status to why not when it can't.
      *
-     * @return true while logged in with the native hook connected
+     * @return true while logged in
      */
     private boolean readyToHop() {
         if (client.getGameState() != GameState.LOGGED_IN) {
             setStatus("Log in to hop worlds");
-            return false;
-        }
-        if (!client.getActions().isAvailable()) {
-            setStatus("Can't hop: the client's native hook isn't connected");
             return false;
         }
         return true;

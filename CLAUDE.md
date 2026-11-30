@@ -12,7 +12,8 @@ contract, `api/src/main/resources/mappings/<version>.json`:
   offset chains. `GameSession.client()` is a RuneLite-shaped API whose getters replay what the client's Lua plugin API
   (`osrs.ClientOp`, `osrs.ClientState`…) reads.
 - `client/` (Java 21 Swing + Guice): launches and embeds `osclient.exe`, injects `kraken_hook.dll` (native events,
-  in-game drawing, native calls), and hosts plugins and dev tools.
+  in-game drawing, native calls), and hosts plugins and dev tools. The hook is required: there is no path that works
+  without it, so never add one (no "while the hook isn't connected" branch, no second way to draw or to read events).
 
 ## Commands
 
@@ -22,7 +23,7 @@ From the repo root (Gradle provisions JDK 21):
 ./gradlew :api:test --tests 'com.kraken.api.ClientTest'   # one class; append .methodName for one method
 ./gradlew :client:test                                    # headless
 ./gradlew :client:run --args="[osclient.exe] [--plugin <class>] [--developer-mode]"   # exe defaults to the Jagex Launcher install
-./gradlew :client:buildNativeHook                         # kraken_hook.dll; also runs on every client build
+./gradlew :client:buildNativeHook                         # kraken_hook.dll; also runs on every client build (-x buildNativeHook: tests only, such a client can't attach)
 ./gradlew :api:generateGameval [-PgamevalCommit=<sha>]    # regenerates com.kraken.api.gameval; never edit it by hand
 ./gradlew :client:packageZip                              # Kraken.exe + jlink'd Java 21 (jpackage), zipped; packageRelease adds the installer (WiX 3)
 ```
@@ -117,17 +118,18 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   `Client.getMenuEdits()`, `createMenuEntry`, `setMenuEntries`, the `MenuEntry` setters; `docs/developer/menu-edits.md`);
   the visibility rules the DLL applies to every entity each frame (`com.kraken.api.render`,
   `Client.getEntityVisibility()`; `docs/developer/entity-visibility.md`); the draw list the DLL resolves at every
-  endFrame and draws at that frame's present (tile areas and sprites anchored to NPCs; `com.kraken.api.draw`,
-  `Client.getDrawList()`; `docs/developer/in-game-drawing.md`); and component writes the DLL makes after
+  endFrame and draws at that frame's present (tile areas, paths, lines, sprites and text anchored to NPCs, players
+  and world tiles; `com.kraken.api.draw`, `Client.getDrawList()`; `docs/developer/in-game-drawing.md`); and component writes the DLL makes after
   looking the component up by id (the `Widget` text, drag and mouse-repeat setters; text through the client's own
   string assignment and invalidate; `docs/developer/widget-writes.md`).
   Other Lua functions that change the client (camera) are out of scope.
 - Events (`com.kraken.api.events`): `EventSource`'s trackers build them, only for subscribed events, by comparing game
-  state each poll. Hook raises (`GameSession.onNative`) only make trackers run sooner; ticks always come from the
-  game's counters. Where a diff can miss changes (interfaces, varcs), trackers also apply the hook's ordered reports.
+  state each time they read. Hook raises (`GameSession.onNative`) decide when they read (the hooked `clientCycle`
+  raises once per client cycle; a 250 ms safety read covers dropped raises); ticks always come from the game's
+  counters. Where a diff can miss changes (interfaces, varcs), trackers also apply the hook's ordered reports.
   `ScriptPreFired`/`ScriptPostFired` come straight from hook reports (`GameSession.onScript`), with the stacks readable
   via `Client.getIntStack()` and friends during the handler. The bus also matches supertypes and interfaces.
-- The `kraken-api-poll` thread is the client thread: every 20 ms (it holds a 1 ms Windows timer), on a raise, or on
+- The `kraken-api-poll` thread is the client thread: every 20 ms, on a raise, or on
   `GameSession.requestFrame` (each game frame while overlays draw in the game; with frame sync the game waits at the
   end of the frame until the overlay is drawn) it runs `invoke*` tasks, events
   (`GameTick` after the tick's other events, `ClientTick` per cycle), `invokeAtTickEnd` tasks, the frame listener
@@ -137,13 +139,17 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   one. Javadoc names the Lua function and any deliberate divergence.
 - Tests: `GameFixture` lays out a fake game in `FakeMemory` at the bundled 241.3 offsets, so tests cover plumbing, not
   offsets. Extend it for new reads. Tests sit in the tested class's package and use `new Client(game.memory, game.map)`.
+  The client module's tests can use it too.
 
 ## Client
 
 - Guice: `KrakenModule` binds launch-time `@Singleton`s (frame, panels, config, `EventBus`, `PluginManager`), created
   on first use, so request the frame on the EDT after `Theme.install()`. After attaching, `ProcessAttacher` builds the
   session injector (`SessionModule`: `GameSession`, `Client`, `Mapping`, `@Named("pid")`, session services such as
-  `callback.ClientThread`; bind new ones there explicitly). Pre-game components (frame, dev tools, overlay renderer)
+  `callback.ClientThread`; bind new ones there explicitly), then injects the hook (`NativeEventServer.connect()`,
+  which waits for the DLL to report every feature) before any attach listener runs. A hook that can't be found,
+  injected or connected, or that reports a feature missing, fails the attach (`State.FAILED`): no plugins load. The
+  DLL reconnects on its own after a dropped socket and is handed everything again. Pre-game components (frame, dev tools, overlay renderer)
   don't inject session objects; they use `ProcessAttacher`'s state and listeners.
 - Logging: `java.util.logging` via Lombok `@Log(topic = "kraken")`, shown in the in-app console. `lombok.config` copies
   `@Named` onto generated constructors.
@@ -157,10 +163,17 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   `suggest`), `Button` (posts `events.ConfigButtonClicked`).
 - `KrakenConfig` is the Settings page plus hidden layout state the next launch restores. `FrameRates` tracks game and
   overlay FPS and sets the DLL's unfocused frame cap (`FRAME_LIMIT`).
-- Overlays (`ui.overlay`): `OverlayRenderer` draws on the poll thread, `OverlayCompositor` lays out. Frames go to the
-  DLL's shared-memory `GameSurface` while it is active, otherwise to `GameOverlay` (a click-through window; dev tool
-  overlays always use it). Alt + drag moves or resizes overlays (`OverlayEditor`), right-click resets; `OverlayManager`
-  saves placements in group `overlays`. Worked examples: `plugins.npchighlight` (NPC Indicators), `objectmarkers`,
+- Overlays (`ui.overlay`) are for what belongs to the screen (panels): `OverlayRenderer` draws on the poll thread,
+  `OverlayCompositor` lays out. Frames go to the DLL's shared-memory `GameSurface`, which the DLL draws inside the
+  game's frame; nothing is drawn while the game has no framebuffer (minimized). Alt + drag moves or resizes overlays (`OverlayEditor`), right-click resets;
+  `OverlayManager` saves placements in group `overlays`. Frame sync only runs while an overlay at
+  `OverlayPosition.DYNAMIC` is added.
+- What belongs to the game world (marked tiles, labels and lines on tiles, NPCs and players) goes through a
+  `WorldLayer` from the session's `WorldOverlays`: plugins call `layer.set(tileMarks, drawItems)` each `ClientTick`.
+  `TileMark`s become the game's own tile highlights (`TileHighlighter`, one `TILE` channel per style), items (and
+  tiles that found no channel) go to the draw list. Labels are
+  `DrawItem.Text` in `layer.font()`. Don't project world things in an `Overlay.render`: it trails the camera.
+  There is no setting for any of this. Worked examples: `plugins.npchighlight` (NPC Indicators), `objectmarkers`,
   `groundmarkers`, `tileindicators`, `actiontester`; `mossgiantkiller` acts through the interaction API and
   services. `tickcounter` is the smallest plugin: it writes the tick count into the chatbox's Report button with
   `Widget.setText`.
@@ -179,8 +192,11 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   `WorldService` (the game's `slr.ws` world list); the session's `WorldHopper` hops on game ticks through
   `Client.openWorldHopper`/`hopToWorld` (menu actions) and owns the quick-hop keys; config group `worldhopper`.
 - Dev tools: subclass `DevTool<S>` and list it in `DevToolCatalog.create()`. `read(api)` runs on the poll thread and
-  returns an immutable snapshot; `paintOverlay`/`createView` run on the EDT. Tools read and subscribe only while
-  showing. `PlannedTool` holds spots for features the API can't read yet; `view.GamePicker` lets the user click
+  returns an immutable snapshot; marks on the scene are draw list items built with `tools.Marks.Builder` and
+  returned from `sceneItems(S)` (the DLL places them every frame), marks on
+  the screen are painted in `paintOverlay` (with `paintsScreen()` true), which `DevToolManager` draws through an
+  `Overlay` of its own on the poll thread; `createView` runs on the EDT.
+  Tools read and subscribe only while showing. `PlannedTool` holds spots for features the API can't read yet; `view.GamePicker` lets the user click
   something in the game.
 
 ## Reference

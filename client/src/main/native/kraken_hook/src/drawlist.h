@@ -1,8 +1,8 @@
 // The anchored draw list (docs/developer/in-game-drawing.md, "The Anchored Draw List"). Java sends a
-// list of items, each tied to an NPC, and the sprites they use; the list stays until the next one
-// replaces it. Every frame, at endFrame on the game thread, resolve() finds each item's NPC, reads the
-// camera and the ground the frame was recorded with, projects the item and builds its triangles into a
-// batch keyed by the frame object being queued. The present detour takes the batch of the frame it
+// list of items, each tied to an NPC, a player or a world tile, and the sprites and glyphs they use; the
+// list stays until the next one replaces it. Every frame, at endFrame on the game thread, resolve()
+// finds each item's anchor, reads the camera and the ground the frame was recorded with, projects the
+// item and builds its triangles into a batch keyed by the frame object being queued. The present detour takes the batch of the frame it
 // presents and draws it (overlay/batch.cpp), so the items move with the scene in the same frame and
 // the game never waits for Java.
 #pragma once
@@ -25,7 +25,7 @@ struct Vertex {
     float offsetY;
     float u;           // atlas coordinates, 0 to 1
     float v;
-    uint32_t colour;   // premultiplied RGBA, red in the low byte
+    uint32_t colour;   // premultiplied RGBA, red in the low byte; a sprite or glyph is multiplied by it
     float distance;    // signed distance across a stroke in window pixels, 0 elsewhere
     float halfWidth;   // a stroke's half width; large for fills, negative for sprite corners
 };
@@ -39,7 +39,7 @@ struct Batch {
     uint32_t screenWidth = 0;  // the window size the vertices are in
     uint32_t screenHeight = 0;
     uint32_t atlasVersion = 0; // the atlas version the sprites need
-    size_t spriteStart = 0;    // the first sprite vertex; the vertices before it are geometry
+    size_t spriteStart = 0;    // the first sprite or glyph vertex; the vertices before it are shapes
     std::vector<Vertex> vertices;
 };
 

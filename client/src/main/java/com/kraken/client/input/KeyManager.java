@@ -30,8 +30,8 @@ import java.util.logging.Level;
  * <p>Remapping goes through the client's native hook, which rewrites the game window's key messages before the game
  * sees them: {@link #setRemapTable} gives it a table of {@link KeyRemapMode}s and {@link #setRemapMode} picks the one
  * in force; a rule can move to another mode by itself as its key goes down, so the hook needs no round trip for
- * Enter starting typing. The table is remembered and sent whenever the hook (re)connects
- * ({@link #isRemappingAvailable()}). {@link KeyReport}s of what the hook did come back while a listener asks.
+ * Enter starting typing. The table is remembered and sent whenever the hook (re)connects. {@link KeyReport}s of what
+ * the hook did come back while a listener asks.
  */
 @Log(topic = "kraken")
 @Singleton
@@ -126,15 +126,6 @@ public class KeyManager {
      */
     public boolean isPressed(Keybind keybind) {
         return focused.getAsBoolean() && held(keybind);
-    }
-
-    /**
-     * Whether keys can be remapped now: the native hook is connected with the game window's procedure hooked.
-     *
-     * @return true while a table reaches the hook
-     */
-    public synchronized boolean isRemappingAvailable() {
-        return hook != null;
     }
 
     /**

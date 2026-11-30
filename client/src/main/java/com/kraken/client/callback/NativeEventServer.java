@@ -43,50 +43,46 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /**
- * Pushes the client's own event raises to the API, replacing {@code EventSource}'s timer poll as the thing that
- * decides when the API reads. It lives in the session injector, so it exists once the API has attached and the mapping
- * for the running build is known. The client then calls {@link #install}, which injects {@code kraken_hook.dll} into
- * {@code osclient.exe} and hands it, in a handshake, the raise functions to hook for the events in
- * {@link NativeEvents} (their RVAs, ids and capture plans come from the mapping). The DLL sends one message per raise;
- * this parses each into a {@link NativeEvent} and hands it to the API on the client thread with
+ * The client's end of the native hook. It lives in the session injector, so it exists once the API has attached and
+ * the mapping for the running build is known. {@link #connect} injects {@code kraken_hook.dll} into
+ * {@code osclient.exe}, hands it, in a handshake, the raise functions to hook for the events in {@link NativeEvents}
+ * (their RVAs, ids and capture plans come from the mapping), and waits for it to report its hooks. The DLL sends one
+ * message per raise; this parses each into a {@link NativeEvent} and hands it to the API on the client thread with
  * {@link GameSession#onNative}, where the matching tracker reads and posts the {@code com.kraken.api.events} event.
- * Plugins see only those events, exactly as from the poll path.
  *
- * <p>This is the one place the client writes to the game process, and it installs on every launch. The DLL ships in
- * the jar (staged there by the {@code buildNativeHook} Gradle task) and is extracted to a temporary file before
- * injection, since {@code LoadLibraryA} needs a path on disk; {@code -Dkraken.hook.dll} points at a DLL on disk
- * instead. If neither can be found the launch continues without the hook, and the events come from the timer poll
- * alone.
+ * <p>This is the one place the client writes to the game process, and the client doesn't run without it: a DLL that
+ * can't be found or injected, doesn't connect, or can't set up one of its features fails {@link #connect}, and the
+ * attach with it. The DLL ships in the jar (staged there by the {@code buildNativeHook} Gradle task) and is extracted
+ * to a temporary file before injection, since {@code LoadLibraryA} needs a path on disk; {@code -Dkraken.hook.dll}
+ * points at a DLL on disk instead.
  *
- * <p>The same connection carries the drawing ({@code docs/developer/in-game-drawing.md}). The handshake names the
- * per-frame step the DLL runs calls in and the present it draws the overlay in. Once the DLL reports its game-thread
- * pump, the API's highlights get a {@link com.kraken.api.internal.invoke.NativeInvoker} that sends their calls here;
- * once it reports the present hook and a framebuffer, {@link GameSurface} hands it overlay frames, and its requests
- * for them go to {@link GameSurface#drawRequested}, which paces the overlay to the game's frames. The handshake names
- * the GL device's frame queue ({@link NativeProtocol#frameLayout}) too; once the DLL reports frame sync, the surface
- * can have the game wait for each frame's overlay. It also reports the game's frame rate to {@link FrameRates}, and is
- * told the frame cap to hold the game to from there.
- *
- * <p>The handshake also names the script runtime ({@link NativeProtocol#scriptLayout}). Once the DLL reports its script
- * hooks, the API gets a {@link ScriptHook} that tells the DLL which script events to send, and each script event the
- * DLL sends goes to {@link GameSession#onScript}, which posts {@code ScriptPreFired} or {@code ScriptPostFired}.
- *
- * <p>It names the minimenu ({@link NativeProtocol#menuLayout}) and the game window's procedure
- * ({@link NativeProtocol#keyLayout}) too. Once the DLL reports its menu hooks, the API's menu edits get a
- * {@link MenuHook} to send their rules through, and the clicks and expiries the DLL reports go to
- * {@link GameSession#onMenuClick} and {@link GameSession#onMenuExpired}; once it reports the key hook, the
- * {@link KeyManager} gets a {@link KeyHook} for its remapping, and the DLL's key reports go back to it.
- *
- * <p>It names where the entities and their visibility flags are ({@link NativeProtocol#visibilityLayout}) and the
- * interface store's layout ({@link NativeProtocol#componentLayout}). Once the DLL reports it applies visibility rules,
- * the API's entity visibility gets a {@link VisibilityHook} to send them through; once it reports it writes
- * components, the widget setters' writes get a {@link ComponentHook}.
+ * <p>The same connection carries everything else the hook does. The handshake names the per-frame step the DLL runs
+ * calls in, the present it draws the overlay in and the GL device's frame queue ({@link NativeProtocol#frameLayout}),
+ * the script runtime ({@link NativeProtocol#scriptLayout}), the minimenu ({@link NativeProtocol#menuLayout}), the
+ * game window's procedure ({@link NativeProtocol#keyLayout}), where the entities and their visibility flags are
+ * ({@link NativeProtocol#visibilityLayout}), the interface store's layout ({@link NativeProtocol#componentLayout}) and
+ * the scene and camera the draw list is placed with ({@link NativeProtocol#drawLayout}). Once the DLL reports its
+ * hooks, on every connection:
+ * <ul>
+ *   <li>the API's highlights and actions get a {@link com.kraken.api.internal.invoke.NativeInvoker} that sends their
+ *       calls here;
+ *   <li>{@link GameSurface} hands the DLL overlay frames, and the DLL's requests for them go to
+ *       {@link GameSurface#drawRequested}, which paces the overlay to the game's frames;
+ *   <li>the API gets a {@link ScriptHook} that tells the DLL which script events to send, and each one it sends goes
+ *       to {@link GameSession#onScript};
+ *   <li>the API's menu edits get a {@link MenuHook}, and the clicks and expiries the DLL reports go to
+ *       {@link GameSession#onMenuClick} and {@link GameSession#onMenuExpired};
+ *   <li>the {@link KeyManager} gets a {@link KeyHook} for its remapping, and the DLL's key reports go back to it;
+ *   <li>the API's entity visibility gets a {@link VisibilityHook}, the widget setters' writes a {@link ComponentHook}
+ *       and the draw list a {@link DrawHook};
+ *   <li>the game's frame rate goes to {@link FrameRates}, and the frame cap from there to the DLL.
+ * </ul>
+ * The DLL connects again after a dropped socket, and is handed all of it again.
  *
  * <p>Nothing here is hard-coded per client build: every RVA, event id and capture plan comes from the mapping and is
  * handed to the DLL in the handshake. See {@code docs/developer/native-hook.md}.
@@ -96,47 +92,24 @@ import java.util.logging.Level;
 public final class NativeEventServer {
 
     /**
-     * Where the hook has got to.
-     */
-    public enum Status {
-
-        /**
-         * {@link #install} hasn't been called yet.
-         */
-        NOT_INSTALLED,
-
-        /**
-         * Injecting the DLL, or waiting for it to connect.
-         */
-        INJECTING,
-
-        /**
-         * The DLL is connected.
-         */
-        CONNECTED,
-
-        /**
-         * The DLL dropped its connection. It tries again every second, and the events come from the timer poll
-         * meanwhile.
-         */
-        DISCONNECTED,
-
-        /**
-         * The DLL couldn't be found or injected, or the mapping gives it nothing to hook: the events come from the
-         * timer poll alone. The console says why.
-         */
-        UNAVAILABLE
-    }
-
-    /**
      * What the connected DLL reported installing after the handshake.
      *
      * @param installed the hooks it installed
      * @param requested the hooks the handshake asked for
      * @param protocol  the protocol version it speaks
-     * @param features  what it does besides reporting events, by name ({@link NativeProtocol#featureNames})
+     * @param missing   the features it couldn't set up, by name ({@link NativeProtocol#featureNames}); empty for a
+     *                  hook that does everything the client needs
      */
-    public record Report(long installed, long requested, long protocol, List<String> features) {
+    public record Report(long installed, long requested, long protocol, List<String> missing) {
+
+        /**
+         * Whether the DLL set up everything the client works through.
+         *
+         * @return true if every requested hook installed and no feature is missing
+         */
+        boolean complete() {
+            return installed == requested && missing.isEmpty();
+        }
     }
 
     /**
@@ -157,13 +130,17 @@ public final class NativeEventServer {
      */
     private static final long EXIT_FLUSH_MS = 1000;
 
+    /**
+     * How long {@link #connect} waits for the injected DLL to connect back and report its hooks.
+     */
+    private static final long CONNECT_TIMEOUT_MS = 15_000;
+
     private final GameSession session;
     private final Mapping mapping;
     private final long pid;
     private final GameSurface surface;
     private final FrameRates frameRates;
     private final KeyManager keyManager;
-    private final AtomicBoolean armed = new AtomicBoolean();
     private final List<Tap> taps = new CopyOnWriteArrayList<>();
     private final AtomicInteger batches = new AtomicInteger();
 
@@ -175,18 +152,7 @@ public final class NativeEventServer {
     private volatile Connection connection;
 
     /**
-     * The connection whose DLL paces frames, which the frame cap goes to; null while there is none.
-     */
-    private volatile Connection pacing;
-
-    /**
-     * Where the hook has got to.
-     */
-    @Getter
-    private volatile Status status = Status.NOT_INSTALLED;
-
-    /**
-     * What the connected DLL reported installing; null until it reports, and while it isn't connected.
+     * What the connected DLL reported installing; null while it is connecting again after a dropped socket.
      */
     @Getter
     private volatile Report report;
@@ -234,159 +200,127 @@ public final class NativeEventServer {
     }
 
     /**
-     * Installs the hook on a thread of its own ({@code kraken-hook-install}): finds the DLL, starts the loopback
-     * server and injects the DLL into the game. The client calls this once the API attaches; only the first call does
-     * anything. If the DLL can't be found or injected, it logs why and the events come from the timer poll alone.
+     * Injects the hook and waits for it to report its hooks: finds the DLL, starts the loopback server, injects the
+     * DLL into the game and waits for its connection. The client calls this once as the API attaches, before anything
+     * that works through the hook starts.
+     *
+     * @throws RuntimeException if the mapping lacks a hook site, or the DLL can't be found or injected, doesn't connect
+     *                          in time, or doesn't install every hook and feature. The server and its connection are
+     *                          closed by then; a DLL that was injected stays loaded in the game
      */
-    public void install() {
-        if (armed.compareAndSet(false, true)) {
-            status = Status.INJECTING;
-            Thread thread = new Thread(this::inject, "kraken-hook-install");
-            thread.setDaemon(true);
-            thread.start();
+    public void connect() {
+        Path dll = locateDll();
+        Build build = build();
+        NativeProtocol.Drawing drawing = new NativeProtocol.Drawing(mapping.global("client"),
+                mapping.function("appUpdate"), mapping.function("present"));
+        byte[] handshake = NativeProtocol.handshake(build.slots, drawing, NativeProtocol.scriptLayout(mapping),
+                NativeProtocol.menuLayout(mapping), NativeProtocol.keyLayout(mapping),
+                NativeProtocol.visibilityLayout(mapping), NativeProtocol.componentLayout(mapping),
+                NativeProtocol.frameLayout(mapping), NativeProtocol.drawLayout(mapping));
+        ServerSocket server = listen();
+        try {
+            Thread serverThread = new Thread(() -> serve(server, handshake, build.idToName), "kraken-hook-server");
+            serverThread.setDaemon(true);
+            serverThread.start();
+
+            log.info("Injecting the native event hook into pid " + pid + " (" + build.slots.size() + " slots for client "
+                    + mapping.version() + ")");
+            CallbackInjector.inject((int) pid, dll);
+            Report connected = awaitReport();
+            if (connected.installed() != connected.requested()) {
+                throw new IllegalStateException("kraken_hook.dll installed " + connected.installed() + " of "
+                        + connected.requested() + " requested hooks for client " + mapping.version());
+            }
+            if (!connected.missing().isEmpty()) {
+                throw new IllegalStateException("kraken_hook.dll couldn't set up " + String.join(", ",
+                        connected.missing()) + ": mapping " + mapping.version() + " lacks what they need");
+            }
+        } catch (RuntimeException e) {
+            closeQuietly(server);
+            Connection open = connection;
+            if (open != null) {
+                open.close();
+            }
+            throw e;
         }
+        Runtime.getRuntime().addShutdownHook(new Thread(this::flushOnExit, "kraken-hook-flush"));
     }
 
     /**
-     * Builds the handshake from the mapping, starts the server and injects the DLL. Runs on the install thread.
+     * Opens the loopback server the injected DLL connects back to.
+     *
+     * @return the bound server socket
+     * @throws UncheckedIOException if the port can't be bound
      */
-    private void inject() {
-        Path dll = locateDll();
-        if (dll == null) {
-            status = Status.UNAVAILABLE;
-            return;
-        }
-        Build build = build();
-        NativeProtocol.Drawing drawing = drawing();
-        byte[] scripts = NativeProtocol.scriptLayout(mapping);
-        if (scripts.length == 0) {
-            log.info("Native event hook: no script runtime in mapping " + mapping.version()
-                    + "; ScriptPreFired and ScriptPostFired won't be posted.");
-        }
-        byte[] menu = NativeProtocol.menuLayout(mapping);
-        if (menu.length == 0) {
-            log.info("Native event hook: no minimenu functions in mapping " + mapping.version()
-                    + "; the right-click menu can't be edited.");
-        }
-        byte[] keys = NativeProtocol.keyLayout(mapping);
-        if (keys.length == 0) {
-            log.info("Native event hook: no window procedure in mapping " + mapping.version()
-                    + "; keys can't be remapped.");
-        }
-        byte[] visibility = NativeProtocol.visibilityLayout(mapping);
-        if (visibility.length == 0) {
-            log.info("Native event hook: no actor visibility flags in mapping " + mapping.version()
-                    + "; entities can't be hidden.");
-        }
-        byte[] frames = NativeProtocol.frameLayout(mapping);
-        if (frames.length == 0) {
-            log.info("Native event hook: no GL device frame queue in mapping " + mapping.version()
-                    + "; overlays can't be kept in step with the game.");
-        }
-        byte[] components = NativeProtocol.componentLayout(mapping);
-        if (components.length == 0) {
-            log.info("Native event hook: no interface store layout in mapping " + mapping.version()
-                    + "; widgets can't be written.");
-        }
-        byte[] draw = NativeProtocol.drawLayout(mapping);
-        if (draw.length == 0) {
-            log.info("Native event hook: no scene or camera layout in mapping " + mapping.version()
-                    + "; the draw list isn't drawn in the game.");
-        }
-        if (build.slots.isEmpty() && drawing.pumpFn() == 0 && drawing.presentFn() == 0 && scripts.length == 0
-                && menu.length == 0 && keys.length == 0) {
-            log.warning("Native event hook: mapping " + mapping.version()
-                    + " has no hookable events or drawing functions; continuing on the timer poll.");
-            status = Status.UNAVAILABLE;
-            return;
-        }
-        byte[] handshake = NativeProtocol.handshake(build.slots, drawing, scripts, menu, keys, visibility,
-                components, frames, draw);
+    private static ServerSocket listen() {
         ServerSocket server = null;
         try {
             server = new ServerSocket();
             server.setReuseAddress(true);
             server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT));
-            ServerSocket bound = server;
-            Thread serverThread = new Thread(() -> serve(bound, handshake, build.idToName), "kraken-hook-server");
-            serverThread.setDaemon(true);
-            serverThread.start();
-
-            log.info("Injecting native event hook into pid " + pid + " (" + build.slots.size() + " slots for client "
-                    + mapping.version() + ")");
-            CallbackInjector.inject((int) pid, dll);
-            Runtime.getRuntime().addShutdownHook(new Thread(this::flushOnExit, "kraken-hook-flush"));
-        } catch (IOException | RuntimeException e) {
-            log.log(Level.WARNING, "Could not install the native event hook", e);
+            return server;
+        } catch (IOException e) {
             closeQuietly(server);
-            status = Status.UNAVAILABLE;
+            throw new UncheckedIOException("Could not listen for the native hook on port " + PORT, e);
         }
     }
 
     /**
-     * Finds the DLL to inject: the file {@code -Dkraken.hook.dll} names, else the one bundled in the jar.
+     * Waits for the DLL's report on its first connection.
      *
-     * @return the absolute path to the DLL on disk, or null if it could not be found
+     * @return the report
+     * @throws IllegalStateException if none comes within {@link #CONNECT_TIMEOUT_MS}
      */
-    private Path locateDll() {
+    private synchronized Report awaitReport() {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS);
+        Report reported;
+        while ((reported = report) == null) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                throw new IllegalStateException("kraken_hook.dll didn't connect within "
+                        + TimeUnit.MILLISECONDS.toSeconds(CONNECT_TIMEOUT_MS) + " seconds of being injected");
+            }
+            try {
+                TimeUnit.NANOSECONDS.timedWait(this, left);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting for kraken_hook.dll to connect", e);
+            }
+        }
+        return reported;
+    }
+
+    /**
+     * Finds the DLL to inject: the file {@code -Dkraken.hook.dll} names, else the one bundled in the jar, copied out
+     * to a temporary file so it can be injected. That file is marked for deletion on exit; the game process keeps it
+     * mapped while the hook lives, so the delete is best-effort.
+     *
+     * @return the absolute path to the DLL on disk
+     * @throws IllegalStateException if the named file doesn't exist, or the DLL isn't bundled
+     * @throws UncheckedIOException  if the bundled DLL can't be copied out
+     */
+    private static Path locateDll() {
         String override = System.getProperty(DLL_PROP);
         if (override != null && !override.isBlank()) {
             Path dll = Path.of(override).toAbsolutePath();
-            if (Files.isRegularFile(dll)) {
-                log.info("Native event hook: injecting " + dll + " (" + DLL_PROP + ")");
-                return dll;
+            if (!Files.isRegularFile(dll)) {
+                throw new IllegalStateException(DLL_PROP + " names " + dll + ", which doesn't exist");
             }
-            log.warning("Native event hook: " + DLL_PROP + " names " + dll + ", which doesn't exist; using the bundled "
-                    + "DLL");
+            log.info("Native event hook: injecting " + dll + " (" + DLL_PROP + ")");
+            return dll;
         }
-        Path extracted = extractBundledDll();
-        if (extracted == null) {
-            log.warning("kraken_hook.dll was not found on the classpath (build and bundle it with ./gradlew "
-                    + ":client:buildNativeHook); events come from the timer poll alone.");
-        }
-        return extracted;
-    }
-
-    /**
-     * Copies the bundled DLL out of the jar to a temporary file so it can be injected. The file is marked for deletion
-     * on exit; the game process keeps it mapped while the hook lives, so the delete is best-effort.
-     *
-     * @return the absolute path to the extracted DLL, or null if it is not on the classpath or could not be written
-     */
-    private Path extractBundledDll() {
         try (InputStream in = NativeEventServer.class.getResourceAsStream("/native/kraken_hook.dll")) {
             if (in == null) {
-                return null;
+                throw new IllegalStateException("kraken_hook.dll isn't on the classpath; build and bundle it with "
+                        + "./gradlew :client:buildNativeHook");
             }
             Path dll = Files.createTempFile("kraken_hook", ".dll");
             dll.toFile().deleteOnExit();
             Files.copy(in, dll, StandardCopyOption.REPLACE_EXISTING);
             return dll.toAbsolutePath();
         } catch (IOException e) {
-            log.log(Level.WARNING, "Native event hook: could not extract kraken_hook.dll from the classpath", e);
-            return null;
+            throw new UncheckedIOException("Could not extract kraken_hook.dll from the classpath", e);
         }
-    }
-
-    /**
-     * The drawing functions the handshake names, from the mapping. A function the mapping lacks is sent as 0, and the
-     * DLL leaves that part off: no calls without the pump, no overlay without the present.
-     *
-     * @return the client pointer, the pump and the present
-     */
-    private NativeProtocol.Drawing drawing() {
-        long client = mapping.hasGlobal("client") ? mapping.global("client") : 0;
-        long pump = mapping.hasFunction("appUpdate") ? mapping.function("appUpdate") : 0;
-        long present = mapping.hasFunction("present") ? mapping.function("present") : 0;
-        if (pump == 0) {
-            log.info("Native event hook: no appUpdate in mapping " + mapping.version()
-                    + "; highlights won't show in the game.");
-        }
-        if (present == 0) {
-            log.info("Native event hook: no present in mapping " + mapping.version()
-                    + "; overlays stay in the window over the game.");
-        }
-        return new NativeProtocol.Drawing(client, pump, present);
     }
 
     /**
@@ -399,10 +333,10 @@ public final class NativeEventServer {
 
     /**
      * Builds the slot table and id-to-name map from the mapping: a slot per distinct raiser of each wanted event in
-     * {@link NativeEvents}, plus the function hooks. Events and functions the mapping lacks are logged and skipped;
-     * their trackers then fall back to the timer poll.
+     * {@link NativeEvents}, plus the function hooks.
      *
      * @return the slots and the id-to-name map
+     * @throws RuntimeException if the mapping lacks the raise site of a wanted event or a wanted function
      */
     private Build build() {
         List<NativeProtocol.Slot> slots = new ArrayList<>();
@@ -414,9 +348,7 @@ public final class NativeEventServer {
             String name = entry.getKey();
             List<Mapping.EventHook> hooks = mapping.eventHooks(name);
             if (hooks.isEmpty()) {
-                log.info("Native event hook: no raise site for " + name + " in mapping " + mapping.version()
-                        + "; it falls back to the poll.");
-                continue;
+                throw new IllegalStateException("Mapping " + mapping.version() + " has no raise site for " + name);
             }
             for (Mapping.EventHook hook : hooks) {
                 int fixedId = hook.idFixed() ? hook.id() : -1;
@@ -431,11 +363,6 @@ public final class NativeEventServer {
         }
         int syntheticId = FUNCTION_ID_BASE;
         for (String name : functions) {
-            if (!mapping.hasFunction(name)) {
-                log.info("Native event hook: no function " + name + " in mapping " + mapping.version()
-                        + "; it falls back to the poll.");
-                continue;
-            }
             int id = syntheticId++;
             idToName.put(id, name);
             addSlot(slots, byFn, mapping.function(name), id, 0, 4,
@@ -473,8 +400,7 @@ public final class NativeEventServer {
 
     /**
      * Accepts the DLL's connections, sends the handshake on each and reads its messages until it disconnects, then
-     * waits to accept the next (the DLL reconnects after a dropped socket). Marks the API hooked while a connection
-     * is up, so its timer poll slows to a safety-net rate and speeds back up when the hook drops.
+     * waits to accept the next (the DLL reconnects after a dropped socket), until the server socket is closed.
      *
      * @param server    the already-bound loopback server socket
      * @param handshake the handshake bytes to send on each connection
@@ -482,27 +408,28 @@ public final class NativeEventServer {
      */
     private void serve(ServerSocket server, byte[] handshake, Map<Integer, String> idToName) {
         try (ServerSocket toClose = server) {
-            while (!Thread.currentThread().isInterrupted()) {
+            while (!server.isClosed()) {
                 try (Socket socket = server.accept();
                      InputStream in = socket.getInputStream()) {
                     socket.setTcpNoDelay(true);
-                    Connection open = new Connection(socket.getOutputStream());
+                    Connection open = new Connection(socket);
                     open.send(handshake);
                     connection = open;
-                    status = Status.CONNECTED;
-                    session.setHookConnected(true);
+                    if (server.isClosed()) {
+                        // connect() gave up as this connection came in, and may have missed it
+                        continue;
+                    }
                     log.info("Native event hook connected from " + socket.getRemoteSocketAddress());
                     read(new DataInputStream(in), idToName, open);
-                    log.info("Native event hook disconnected; back on the timer poll until it reconnects.");
+                    log.info("Native event hook disconnected; it connects again within a second.");
                 } catch (IOException e) {
                     log.log(Level.FINE, "Native event hook connection ended", e);
                 } catch (RuntimeException e) {
                     // A malformed message shouldn't take the accept loop down; drop the connection and wait for the
-                    // DLL to reconnect, polling meanwhile.
+                    // DLL to reconnect
                     log.log(Level.WARNING, "Native event hook connection failed", e);
                 } finally {
                     connection = null;
-                    pacing = null;
                     frameRates.gameDisconnected();
                     session.setNativeInvoker(null);
                     session.setScriptHook(null);
@@ -512,9 +439,7 @@ public final class NativeEventServer {
                     session.setComponentHook(null);
                     keyManager.setKeyHook(null);
                     surface.disconnected();
-                    session.setHookConnected(false);
                     report = null;
-                    status = Status.DISCONNECTED;
                     synchronized (this) {
                         notifyAll();
                     }
@@ -522,7 +447,6 @@ public final class NativeEventServer {
             }
         } catch (IOException e) {
             log.log(Level.WARNING, "Native event hook server error", e);
-            status = Status.UNAVAILABLE;
         }
     }
 
@@ -601,50 +525,27 @@ public final class NativeEventServer {
     private void status(NativeEvent event, Connection open) {
         switch (event.id()) {
             case NativeProtocol.STATUS_EVENT_ID -> {
-                long features = event.reg(NativeEvent.R8);
-                report = new Report(event.reg(NativeEvent.RCX), event.reg(NativeEvent.RDX), event.reg(NativeEvent.R9),
-                        NativeProtocol.featureNames(features));
-                log.info("Native event hook installed " + event.reg(NativeEvent.RCX) + " of "
-                        + event.reg(NativeEvent.RDX) + " requested hooks (protocol " + event.reg(NativeEvent.R9)
-                        + ", calls " + ((features & NativeProtocol.FEATURE_CALLS) != 0) + ", overlay "
-                        + ((features & NativeProtocol.FEATURE_OVERLAY) != 0) + ", frame rate "
-                        + ((features & NativeProtocol.FEATURE_FRAME_RATE) != 0) + ", scripts "
-                        + ((features & NativeProtocol.FEATURE_SCRIPTS) != 0) + ", menu "
-                        + ((features & NativeProtocol.FEATURE_MENU) != 0) + ", keys "
-                        + ((features & NativeProtocol.FEATURE_KEYS) != 0) + ", visibility "
-                        + ((features & NativeProtocol.FEATURE_VISIBILITY) != 0) + ", components "
-                        + ((features & NativeProtocol.FEATURE_COMPONENTS) != 0) + ", frame sync "
-                        + ((features & NativeProtocol.FEATURE_FRAME_SYNC) != 0) + ", draw list "
-                        + ((features & NativeProtocol.FEATURE_DRAW_LIST) != 0) + ").");
-                if ((features & NativeProtocol.FEATURE_CALLS) != 0) {
+                Report reported = new Report(event.reg(NativeEvent.RCX), event.reg(NativeEvent.RDX),
+                        event.reg(NativeEvent.R9), NativeProtocol.featureNames(~event.reg(NativeEvent.R8)));
+                log.info("Native event hook installed " + reported.installed() + " of " + reported.requested()
+                        + " requested hooks (protocol " + reported.protocol() + ")"
+                        + (reported.missing().isEmpty() ? "." : ", without " + String.join(", ", reported.missing())
+                        + "."));
+                if (reported.complete()) {
                     session.setNativeInvoker(batch -> sendCalls(open, batch));
-                }
-                if ((features & NativeProtocol.FEATURE_SCRIPTS) != 0) {
                     session.setScriptHook(scriptHook(open));
-                }
-                if ((features & NativeProtocol.FEATURE_MENU) != 0) {
                     session.setMenuHook(menuHook(open));
-                }
-                if ((features & NativeProtocol.FEATURE_KEYS) != 0) {
                     keyManager.setKeyHook(keyHook(open));
-                }
-                if ((features & NativeProtocol.FEATURE_VISIBILITY) != 0) {
                     session.setVisibilityHook(rules -> send(open, NativeProtocol.visibility(rules)));
-                }
-                if ((features & NativeProtocol.FEATURE_COMPONENTS) != 0) {
                     session.setComponentHook(ops -> send(open, NativeProtocol.components(ops)));
-                }
-                if ((features & NativeProtocol.FEATURE_DRAW_LIST) != 0) {
                     session.setDrawHook(drawHook(open));
-                }
-                if ((features & NativeProtocol.FEATURE_OVERLAY) != 0) {
-                    surface.connected(surfaceLink(open), pid, (features & NativeProtocol.FEATURE_FRAME_SYNC) != 0);
-                }
-                long pacingFeatures = NativeProtocol.FEATURE_CALLS | NativeProtocol.FEATURE_FRAME_RATE;
-                if ((features & pacingFeatures) == pacingFeatures) {
-                    // The DLL starts each connection uncapped; set first, so a change from here on is sent too
-                    pacing = open;
+                    surface.connected(surfaceLink(open), pid);
+                    // The DLL starts each connection uncapped
                     sendFrameLimit(frameRates.getFrameLimit());
+                }
+                synchronized (this) {
+                    report = reported;
+                    notifyAll();
                 }
             }
             case NativeProtocol.DRAW_EVENT_ID -> surface.drawRequested(event.reg(NativeEvent.RCX),
@@ -655,10 +556,9 @@ public final class NativeEventServer {
                 int width = (int) event.reg(NativeEvent.RCX);
                 int height = (int) event.reg(NativeEvent.RDX);
                 long version = event.reg(NativeEvent.R8);
-                int generation = (int) event.reg(NativeEvent.R9);
                 log.fine("Native event hook: framebuffer " + width + "x" + height + ", GL " + (version >>> 16) + "."
-                        + (version & 0xffff) + ", drawing surface " + generation);
-                surface.frame(width, height, (int) version, generation);
+                        + (version & 0xffff) + ", drawing surface " + event.reg(NativeEvent.R9));
+                surface.frame(width, height, (int) version);
             }
             case NativeProtocol.CALLS_DONE_EVENT_ID -> {
                 int batch = (int) event.reg(NativeEvent.RCX);
@@ -860,12 +760,12 @@ public final class NativeEventServer {
     }
 
     /**
-     * Tells the DLL the frame rate to hold the game to, if a DLL that paces frames is connected.
+     * Tells the DLL the frame rate to hold the game to, if it is connected.
      *
      * @param fps frames a second, or 0 for no cap
      */
     private void sendFrameLimit(int fps) {
-        Connection open = pacing;
+        Connection open = connection;
         if (open == null) {
             return;
         }
@@ -908,15 +808,28 @@ public final class NativeEventServer {
      */
     private static final class Connection {
 
+        private final Socket socket;
         private final OutputStream out;
 
-        Connection(OutputStream out) {
-            this.out = out;
+        Connection(Socket socket) throws IOException {
+            this.socket = socket;
+            this.out = socket.getOutputStream();
         }
 
         synchronized void send(byte[] frame) throws IOException {
             out.write(frame);
             out.flush();
+        }
+
+        /**
+         * Closes the socket, which ends the read of its messages.
+         */
+        void close() {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // the socket is going away either way
+            }
         }
     }
 

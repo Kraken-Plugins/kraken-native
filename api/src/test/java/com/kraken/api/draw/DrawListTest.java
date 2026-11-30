@@ -3,6 +3,9 @@ package com.kraken.api.draw;
 import com.kraken.api.Client;
 import com.kraken.api.GameFixture;
 import com.kraken.api.actor.NPC;
+import com.kraken.api.actor.Player;
+import com.kraken.api.coords.LocalPoint;
+import com.kraken.api.coords.WorldPoint;
 import com.kraken.api.internal.draw.DrawHook;
 import com.kraken.api.internal.draw.WireDrawList;
 import com.kraken.api.internal.draw.WireSprite;
@@ -10,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Color;
+import java.awt.Font;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -18,14 +22,17 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link DrawList}, {@link DrawLayer} and {@link Anchor} over the {@link GameFixture}: how layers combine into what the
- * hook is sent, when it is sent, and how sprites are placed in the atlas and sent before the items that use them.
+ * {@link DrawList}, {@link DrawLayer}, {@link Anchor} and {@link DrawFont} over the {@link GameFixture}: how layers
+ * combine into what the hook is sent, when it is sent, how each kind of item and anchor goes out, and how sprites and
+ * a text's characters are placed in the atlas and sent before the items that use them.
  */
 class DrawListTest {
 
@@ -101,12 +108,26 @@ class DrawListTest {
         return image;
     }
 
+    private static final Font FONT = new Font(Font.DIALOG, Font.BOLD, 12);
+
+    @SuppressWarnings("unchecked")
+    private List<WireSprite> spritesSent(int at) {
+        return (List<WireSprite>) hook.sent.get(at);
+    }
+
+    private <T extends WireDrawList.Item> T only(Class<T> type) {
+        List<WireDrawList.Item> items = hook.lastList().items();
+        assertEquals(1, items.size());
+        return assertInstanceOf(type, items.get(0));
+    }
+
     @Test
     void anAnchorNamesTheNpcByIndexAndCreationCycle() {
         Anchor anchor = Anchor.npc(goblin).offset(-64, 32).lift(240).offset(1, 1).lift(10);
         assertEquals(Anchor.Kind.NPC, anchor.kind());
-        assertEquals(5, anchor.index());
-        assertEquals(1000, anchor.spawnCycle());
+        assertEquals(5, anchor.id());
+        assertEquals(1000, anchor.check());
+        assertEquals(Anchor.ANY_PLANE, anchor.plane());
         assertEquals(-63, anchor.dx());
         assertEquals(33, anchor.dy());
         assertEquals(250, anchor.lift());
@@ -114,20 +135,50 @@ class DrawListTest {
     }
 
     @Test
+    void anAnchorNamesAPlayerByIndexAndAddress() {
+        Player zezima = client.getLocalPlayer();
+        Anchor drawn = Anchor.player(zezima);
+        assertEquals(Anchor.Kind.PLAYER, drawn.kind());
+        assertEquals(7, drawn.id());
+        assertEquals((int) zezima.getAddress(), drawn.check());
+        assertEquals(Anchor.ANY_PLANE, drawn.plane());
+        assertEquals(Anchor.Kind.PLAYER_TILE, Anchor.playerTile(zezima).kind());
+    }
+
+    @Test
+    void aTileAnchorKeepsItsWorldTileAndPlane() {
+        Anchor anchor = Anchor.tile(new WorldPoint(3205, 3210, 1));
+        assertEquals(Anchor.Kind.TILE, anchor.kind());
+        assertEquals(3205, anchor.id());
+        assertEquals(3210, anchor.check());
+        assertEquals(1, anchor.plane());
+        assertEquals(Anchor.ANY_PLANE, anchor.onAnyPlane().plane());
+    }
+
+    @Test
+    void aLocalPointBecomesItsWorldTileAndItsPlaceInTheTile() {
+        Anchor anchor = Anchor.local(client, new LocalPoint(2 * 128 + 10, 3 * 128 + 127, 0), 0);
+        assertEquals(Anchor.Kind.TILE, anchor.kind());
+        assertEquals(GameFixture.BASE_X + 2, anchor.id());
+        assertEquals(GameFixture.BASE_Z + 3, anchor.check());
+        assertEquals(10 - 64, anchor.dx(), "measured from the tile's centre");
+        assertEquals(127 - 64, anchor.dy());
+        assertEquals(0, anchor.plane());
+    }
+
+    @Test
     void itemsGoOutOnceAHookConnectsAndAgainOnReconnect() {
         DrawLayer layer = drawList.createLayer();
         layer.set(List.of(tile(Color.CYAN)));
         drawList.flush();
-        assertFalse(drawList.isAvailable());
+        assertEquals(0, hook.lists(), "nothing goes out before a hook connects");
 
         drawList.setHook(hook);
-        assertTrue(drawList.isAvailable());
         assertEquals(1, hook.lists());
-        WireDrawList.Item item = hook.lastList().items().get(0);
+        WireDrawList.TileArea item = only(WireDrawList.TileArea.class);
         assertEquals(WireDrawList.TILE_AREA, item.kind());
-        assertEquals(WireDrawList.ANCHOR_NPC, item.anchor());
-        assertEquals(5, item.index());
-        assertEquals(1000, item.spawnCycle());
+        assertEquals(new WireDrawList.Anchor(WireDrawList.ANCHOR_NPC, WireDrawList.ANY_PLANE, 5, 1000, 0, 0, 0),
+                item.anchor());
         assertEquals(Color.CYAN.getRGB(), item.stroke());
         assertEquals(0, item.fill(), "no fill");
         assertEquals(32, item.strokeWidth(), "2 pixels in sixteenths");
@@ -161,8 +212,8 @@ class DrawListTest {
         first.set(List.of(tile(Color.CYAN)));
         drawList.flush();
         List<WireDrawList.Item> items = hook.lastList().items();
-        assertEquals(Color.CYAN.getRGB(), items.get(0).stroke());
-        assertEquals(Color.RED.getRGB(), items.get(1).stroke());
+        assertEquals(Color.CYAN.getRGB(), ((WireDrawList.TileArea) items.get(0)).stroke());
+        assertEquals(Color.RED.getRGB(), ((WireDrawList.TileArea) items.get(1)).stroke());
 
         first.close();
         drawList.flush();
@@ -184,8 +235,7 @@ class DrawListTest {
         drawList.flush();
 
         assertEquals(2, hook.sent.size());
-        @SuppressWarnings("unchecked")
-        List<WireSprite> sprites = (List<WireSprite>) hook.sent.get(0);
+        List<WireSprite> sprites = spritesSent(0);
         assertEquals(1, sprites.size(), "the same image is placed once");
         WireSprite sprite = sprites.get(0);
         assertEquals(3, sprite.width());
@@ -195,13 +245,14 @@ class DrawListTest {
         assertArrayEquals(new int[]{half, half, half, half, half, half}, sprite.pixels());
 
         List<WireDrawList.Item> items = ((WireDrawList) hook.sent.get(1)).items();
-        assertEquals(WireDrawList.SPRITE, items.get(0).kind());
-        assertEquals(sprite.x(), items.get(0).atlasX());
-        assertEquals(sprite.y(), items.get(0).atlasY());
-        assertEquals(-1, items.get(0).offsetX());
-        assertEquals(-2, items.get(0).offsetY());
-        assertEquals(240, items.get(0).lift());
-        assertEquals(4, items.get(1).offsetX());
+        WireDrawList.Sprite first = assertInstanceOf(WireDrawList.Sprite.class, items.get(0));
+        assertEquals(WireDrawList.SPRITE, first.kind());
+        assertEquals(sprite.x(), first.atlasX());
+        assertEquals(sprite.y(), first.atlasY());
+        assertEquals(-1, first.offsetX());
+        assertEquals(-2, first.offsetY());
+        assertEquals(240, first.anchor().lift());
+        assertEquals(4, ((WireDrawList.Sprite) items.get(1)).offsetX());
 
         layer.set(List.of(new DrawItem.Sprite(anchor, label, 0, 0)));
         drawList.flush();
@@ -243,6 +294,194 @@ class DrawListTest {
         drawList.createLayer().set(items);
         drawList.flush();
         assertEquals(WireDrawList.MAX_ITEMS, hook.lastList().items().size());
+    }
+
+    @Test
+    void aTileAnchorGoesOutWithItsPlaneAndAPlayerWithItsAddress() {
+        drawList.setHook(hook);
+        Player zezima = client.getLocalPlayer();
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(DrawItem.TileArea.tile(Anchor.tile(new WorldPoint(3201, 3202, 2)).offset(3, 4), Color.CYAN,
+                null, 1)));
+        drawList.flush();
+        assertEquals(new WireDrawList.Anchor(WireDrawList.ANCHOR_TILE, 2, 3201, 3202, 3, 4, 0),
+                only(WireDrawList.TileArea.class).anchor());
+
+        layer.set(List.of(DrawItem.TileArea.tile(Anchor.tile(new WorldPoint(3201, 3202, 2)).onAnyPlane(), Color.CYAN,
+                null, 1)));
+        drawList.flush();
+        assertEquals(WireDrawList.ANY_PLANE, only(WireDrawList.TileArea.class).anchor().plane());
+
+        layer.set(List.of(DrawItem.TileArea.tile(Anchor.playerTile(zezima), Color.CYAN, null, 1)));
+        drawList.flush();
+        assertEquals(new WireDrawList.Anchor(WireDrawList.ANCHOR_PLAYER_TILE, WireDrawList.ANY_PLANE, 7,
+                (int) zezima.getAddress(), 0, 0, 0), only(WireDrawList.TileArea.class).anchor());
+    }
+
+    @Test
+    void aPathGoesOutWithItsPointsAndOnlyAClosedOneIsFilled() {
+        drawList.setHook(hook);
+        Anchor anchor = Anchor.tile(new WorldPoint(3201, 3202, 0));
+        List<DrawItem.Path.Offset> corners = List.of(new DrawItem.Path.Offset(-64, -64),
+                new DrawItem.Path.Offset(64, -64), new DrawItem.Path.Offset(64, 64));
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(new DrawItem.Path(anchor, corners, true, Color.RED, Color.BLUE, 1.5f)));
+        drawList.flush();
+        WireDrawList.Path closed = only(WireDrawList.Path.class);
+        assertTrue(closed.closed());
+        assertEquals(Color.RED.getRGB(), closed.stroke());
+        assertEquals(Color.BLUE.getRGB(), closed.fill());
+        assertEquals(24, closed.strokeWidth(), "1.5 pixels in sixteenths");
+        assertEquals(List.of(new WireDrawList.Offset(-64, -64), new WireDrawList.Offset(64, -64),
+                new WireDrawList.Offset(64, 64)), closed.offsets());
+        assertEquals(3, hook.lastList().points());
+
+        layer.set(List.of(new DrawItem.Path(anchor, corners, false, Color.RED, Color.BLUE, 1)));
+        drawList.flush();
+        assertEquals(0, only(WireDrawList.Path.class).fill(), "an open path has nothing to fill");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new DrawItem.Path(anchor, corners.subList(0, 1), false, Color.RED, null, 1));
+    }
+
+    @Test
+    void aLineGoesOutWithBothItsEnds() {
+        drawList.setHook(hook);
+        Anchor from = Anchor.npc(goblin).lift(100);
+        Anchor to = Anchor.player(client.getLocalPlayer()).lift(50);
+        drawList.createLayer().set(List.of(new DrawItem.Line(from, to, Color.GREEN, 2)));
+        drawList.flush();
+        WireDrawList.Line line = only(WireDrawList.Line.class);
+        assertEquals(WireDrawList.ANCHOR_NPC, line.anchor().kind());
+        assertEquals(100, line.anchor().lift());
+        assertEquals(WireDrawList.ANCHOR_PLAYER, line.to().kind());
+        assertEquals(50, line.to().lift());
+        assertEquals(Color.GREEN.getRGB(), line.colour());
+        assertEquals(32, line.strokeWidth());
+    }
+
+    @Test
+    void aTextIsARowOfCharacterImagesEachSentOnce() {
+        drawList.setHook(hook);
+        DrawFont font = DrawFont.of(FONT, 1);
+        Anchor anchor = Anchor.npc(goblin);
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(new DrawItem.Text(anchor, "aba c", font, Color.YELLOW, DrawItem.Text.Effect.OUTLINE,
+                DrawItem.Text.Align.LEFT, 0, 0)));
+        drawList.flush();
+
+        assertEquals(2, hook.sent.size());
+        List<WireSprite> sprites = spritesSent(0);
+        assertEquals(3, sprites.size(), "a, b and c once each; the space has no image");
+        WireDrawList.Text text = assertInstanceOf(WireDrawList.Text.class,
+                ((WireDrawList) hook.sent.get(1)).items().get(0));
+        assertEquals(Color.YELLOW.getRGB(), text.colour());
+        assertEquals(WireDrawList.EFFECT_OUTLINE, text.effect());
+        assertEquals(1, text.effectOffset());
+        List<WireDrawList.Glyph> glyphs = text.glyphs();
+        assertEquals(4, glyphs.size());
+        assertEquals(4, hook.lastList().points());
+        assertEquals(glyphs.get(0).atlasX(), glyphs.get(2).atlasX(), "both a's use one image");
+        assertEquals(glyphs.get(0).atlasY(), glyphs.get(2).atlasY());
+        assertTrue(glyphs.get(0).x() < glyphs.get(1).x() && glyphs.get(1).x() < glyphs.get(2).x()
+                && glyphs.get(2).x() < glyphs.get(3).x(), "left to right");
+        assertTrue(glyphs.get(0).y() < 0, "above the baseline");
+        int advance = font.deviceWidth("a");
+        assertEquals(font.deviceWidth("ab"), glyphs.get(2).x() - glyphs.get(0).x(), "the second a follows a and b");
+        assertTrue(advance > 0);
+
+        layer.set(List.of(new DrawItem.Text(anchor, "cab", font, Color.YELLOW, DrawItem.Text.Effect.SHADOW,
+                DrawItem.Text.Align.LEFT, 0, 0)));
+        drawList.flush();
+        assertEquals(3, hook.sent.size(), "text made of characters already sent needs no new images");
+        assertEquals(WireDrawList.EFFECT_SHADOW, only(WireDrawList.Text.class).effect());
+    }
+
+    @Test
+    void aTextIsPlacedByItsAlignmentAndOffset() {
+        drawList.setHook(hook);
+        DrawFont font = DrawFont.of(FONT, 1);
+        Anchor anchor = Anchor.npc(goblin);
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(new DrawItem.Text(anchor, "mm", font, Color.WHITE, DrawItem.Text.Effect.NONE,
+                DrawItem.Text.Align.LEFT, 0, 0)));
+        drawList.flush();
+        WireDrawList.Glyph left = only(WireDrawList.Text.class).glyphs().get(0);
+        int width = font.deviceWidth("mm");
+
+        layer.set(List.of(DrawItem.Text.label(anchor, "mm", font, Color.WHITE)));
+        drawList.flush();
+        WireDrawList.Text label = only(WireDrawList.Text.class);
+        assertEquals(left.x() - width / 2, label.glyphs().get(0).x(), "centred on the anchor");
+        assertEquals(WireDrawList.EFFECT_SHADOW, label.effect());
+
+        layer.set(List.of(new DrawItem.Text(anchor, "mm", font, Color.WHITE, DrawItem.Text.Effect.NONE,
+                DrawItem.Text.Align.RIGHT, 10, -15)));
+        drawList.flush();
+        WireDrawList.Glyph right = only(WireDrawList.Text.class).glyphs().get(0);
+        assertEquals(left.x() - width + 10, right.x());
+        assertEquals(left.y() - 15, right.y());
+    }
+
+    @Test
+    void aScaledFontDrawsBiggerCharactersAndMovesOffsetsWithThem() {
+        drawList.setHook(hook);
+        DrawFont plain = DrawFont.of(FONT, 1);
+        DrawFont doubled = DrawFont.of(FONT, 2);
+        assertSame(plain, DrawFont.of(FONT, 1), "one font object for a font and scale");
+        assertSame(doubled, DrawFont.of(FONT, 1.9987), "a scale a hair off is the same font");
+        assertEquals(1.5, DrawFont.of(FONT, 1.53).getScale(), "scales are rounded to eighths");
+        assertEquals(1.0, DrawFont.of(FONT, Double.NaN).getScale(), "an unreadable scale is 1");
+        assertTrue(doubled.deviceWidth("m") > plain.deviceWidth("m"));
+        assertEquals(plain.stringWidth("mmmm"), doubled.stringWidth("mmmm"), 2, "the same width in client pixels");
+        assertNull(plain.glyph(' ').image(), "a space draws nothing");
+        assertTrue(plain.glyph(' ').advance() > 0);
+
+        Anchor anchor = Anchor.npc(goblin);
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(new DrawItem.Text(anchor, "m", doubled, Color.WHITE, DrawItem.Text.Effect.SHADOW,
+                DrawItem.Text.Align.LEFT, 0, 0)));
+        drawList.flush();
+        WireDrawList.Text at = only(WireDrawList.Text.class);
+        assertEquals(2, at.effectOffset(), "one client pixel is two framebuffer pixels");
+
+        layer.set(List.of(new DrawItem.Text(anchor, "m", doubled, Color.WHITE, DrawItem.Text.Effect.SHADOW,
+                DrawItem.Text.Align.LEFT, 5, 0)));
+        drawList.flush();
+        assertEquals(at.glyphs().get(0).x() + 10, only(WireDrawList.Text.class).glyphs().get(0).x());
+    }
+
+    @Test
+    void aTextOfNothingButSpacesIsLeftOutAndALongOneIsCut() {
+        drawList.setHook(hook);
+        DrawFont font = DrawFont.of(FONT, 1);
+        Anchor anchor = Anchor.npc(goblin);
+        DrawLayer layer = drawList.createLayer();
+        layer.set(List.of(DrawItem.Text.label(anchor, "   ", font, Color.WHITE), tile(Color.CYAN)));
+        drawList.flush();
+        only(WireDrawList.TileArea.class);
+
+        layer.set(List.of(DrawItem.Text.label(anchor, "x".repeat(DrawItem.Text.MAX_LENGTH + 40), font, Color.WHITE)));
+        drawList.flush();
+        assertEquals(DrawItem.Text.MAX_LENGTH, only(WireDrawList.Text.class).glyphs().size());
+    }
+
+    @Test
+    void pathPointsAndCharactersPastTheCapAreLeftOut() {
+        drawList.setHook(hook);
+        List<DrawItem.Path.Offset> points = new ArrayList<>();
+        for (int i = 0; i < DrawItem.Path.MAX_POINTS; i++) {
+            points.add(new DrawItem.Path.Offset(i, 0));
+        }
+        int fit = WireDrawList.MAX_POINTS / DrawItem.Path.MAX_POINTS;
+        List<DrawItem> items = new ArrayList<>();
+        for (int i = 0; i < fit + 3; i++) {
+            items.add(new DrawItem.Path(Anchor.npc(goblin).offset(i, 0), points, false, Color.CYAN, null, 1));
+        }
+        drawList.createLayer().set(items);
+        drawList.flush();
+        assertEquals(fit, hook.lastList().items().size());
+        assertEquals(WireDrawList.MAX_POINTS, hook.lastList().points());
     }
 
     @Test

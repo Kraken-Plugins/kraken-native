@@ -4,6 +4,7 @@ import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.Point;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.scene.Tile;
 import com.kraken.api.scene.TileItem;
 import com.kraken.client.ui.devtools.Category;
@@ -12,7 +13,6 @@ import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
 
 import java.awt.*;
@@ -69,8 +69,7 @@ final class GroundItemsTool extends DevTool<Listing<GroundItemsTool.Row>> {
         if (here == null) {
             return null;
         }
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         Map<Tile, Integer> stacked = new HashMap<>();
         List<Row> rows = new ArrayList<>();
         for (TileItem item : Scenery.itemsAround(client, GameObjectsTool.RADIUS)) {
@@ -84,21 +83,19 @@ final class GroundItemsTool extends DevTool<Listing<GroundItemsTool.Row>> {
                     (long) Math.max(0, client.getItemDefinition(item.getId()).getPrice()) * item.getQuantity()));
             if (marks != null) {
                 if (line == 0 && tiles.isOn()) {
-                    marks.outline(projector.tile(tile.getPlane(), scene.getX(), scene.getY()), COLOR, null);
+                    marks.outline(tile.getPlane(), scene.getX(), scene.getY(), COLOR, null);
                 }
-                Point anchor = projector.tileCenter(tile.getPlane(), scene.getX(), scene.getY(), 0);
                 String text = name + (item.getQuantity() > 1 ? " ×" + item.getQuantity() : "")
                         + (ids.isOn() ? " (" + item.getId() + ")" : "");
-                marks.label(text, anchor == null ? null : new Point(anchor.getX(), anchor.getY() - line * LINE),
-                        COLOR);
+                marks.label(text, marks.tile(tile.getPlane(), scene.getX(), scene.getY()), COLOR, line * LINE);
             }
         }
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

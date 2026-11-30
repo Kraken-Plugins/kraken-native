@@ -4,13 +4,13 @@ import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.actor.NPC;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
 import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignG;
 
 import java.awt.*;
@@ -73,11 +73,10 @@ final class NpcsTool extends DevTool<Listing<NpcsTool.Row>> {
         Client client = session.client();
         WorldPoint self = localTile(client);
         List<Row> rows = new ArrayList<>();
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         for (NPC npc : client.getNpcs()) {
             if (marks != null) {
-                mark(marks, projector, npc);
+                mark(marks, npc);
             }
             WorldPoint at = npc.getWorldLocation();
             String follower = npc.isLocalFollower() ? "yours" : npc.isFollower() ? "yes" : "";
@@ -90,25 +89,23 @@ final class NpcsTool extends DevTool<Listing<NpcsTool.Row>> {
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
-    private void mark(Marks.Builder marks, Projector projector, NPC npc) {
-        WorldPoint at = npc.getWorldLocation();
-        if (at == null) {
+    private void mark(Marks.Builder marks, NPC npc) {
+        if (npc.getWorldLocation() == null) {
             return;
         }
         if (tiles.isOn()) {
-            marks.outline(projector.footprint(at.getPlane(), npc.getLocalLocation(), npc.getFootprintSize()),
-                    COLOR, FILL);
+            marks.footprint(npc, npc.getFootprintSize(), COLOR, FILL);
         }
         String label = names.isOn() ? npc.getName() : "";
         if (ids.isOn()) {
             label = (label.isEmpty() ? "" : label + " ") + "(" + npc.getId() + ")";
         }
-        marks.label(label, projector.above(at.getPlane(), npc.getLocalLocation(), Projector.LABEL_LIFT), COLOR);
+        marks.label(label, marks.actor(npc).lift(Marks.LABEL_LIFT), COLOR);
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

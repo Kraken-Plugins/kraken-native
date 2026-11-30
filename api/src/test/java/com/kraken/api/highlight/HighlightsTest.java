@@ -78,7 +78,6 @@ class HighlightsTest {
         for (HighlightCategory category : HighlightCategory.values()) {
             assertTrue(highlights.isSupported(category), category + " is mapped");
         }
-        assertTrue(highlights.isAvailable());
         assertEquals(31, highlights.channelMax());
     }
 
@@ -272,7 +271,6 @@ class HighlightsTest {
         HighlightChannel channel = highlights.channel(HighlightCategory.NPC_TYPE);
         channel.configure(HighlightConfig.tileOutline(Color.RED, 2, true));
         channel.add(HighlightTarget.npcType(3029));
-        assertFalse(highlights.isAvailable());
         assertTrue(sent.isEmpty(), "nothing is sent without a connection");
 
         highlights.setInvoker(sent::add);
@@ -366,7 +364,6 @@ class HighlightsTest {
         sent.clear();
         HighlightChannel channel = older.channel(HighlightCategory.NPC_TYPE);
         channel.add(HighlightTarget.npcType(1));
-        assertFalse(older.isAvailable());
         assertFalse(older.isSupported(HighlightCategory.NPC_TYPE));
         assertTrue(sent.isEmpty(), "no call can be built without the store");
     }

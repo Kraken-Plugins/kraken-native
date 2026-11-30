@@ -17,54 +17,43 @@ import java.util.logging.Level;
 import javax.swing.*;
 
 /**
- * Draws the plugins' {@link Overlay}s over the game. The client creates it at launch.
- *
- * <p>Two ways to the screen. While the native hook draws the {@link GameSurface}, each frame goes to the game, which
- * draws it inside its own frame just before presenting it, at the framebuffer's size. Otherwise frames go through the
- * {@link GameOverlay} window, alongside the dev tools' overlays.
+ * Draws the plugins' {@link Overlay}s over the game. The client creates it at launch. Each frame goes to the
+ * {@link GameSurface}, which the native hook draws inside the game's own frame just before presenting it, at the
+ * framebuffer's size.
  *
  * <ul>
  *   <li><b>On the client thread.</b> At the end of each API poll, if overlays are added and a frame is due, the poll
  *       thread clears an image and draws every overlay into it ({@link OverlayCompositor}). Overlays' {@code render}
  *       thus runs where game events and {@code ClientThread} tasks do, and memory reads stay off the EDT.
- *   <li><b>When a frame is due.</b> For the game, once per game frame, when the DLL asks
- *       ({@link GameSurface#drawRequested}), which wakes the poll loop at once. With frame sync on (the
- *       {@linkplain KrakenConfig#syncOverlays setting}, while overlays are added), the DLL asks at the end of each game
- *       frame and holds the game until the frame is drawn ({@link GameSurface#finish}), so the overlay is drawn from
- *       the same state as the frame it is shown with. Otherwise it asks as the game presents, and the
- *       {@linkplain KrakenConfig#overlayFrameRate frame rate} caps the frames. For the window, which nothing paces, at
- *       the frame rate, at most {@value #WINDOW_MAX_FRAME_RATE} a second (one a poll).
- *   <li><b>Two images for the window.</b> The EDT paints the last finished frame while the next one is drawn into the
- *       other, so it never shows a half-drawn frame. Each image is locked while it's drawn or painted, for the rare
- *       frame where the EDT is still painting an image when its turn to be drawn into comes round.
- *   <li><b>Canvas pixels.</b> The image is sized in device pixels, so text stays sharp on scaled displays, and the
+ *   <li><b>When a frame is due.</b> Once per game frame, when the DLL asks ({@link GameSurface#drawRequested}), which
+ *       wakes the poll loop at once. With frame sync on (the {@linkplain KrakenConfig#syncOverlays setting}, while an
+ *       overlay that follows the scene is added: one at {@link OverlayPosition#DYNAMIC}), the DLL asks at the end of
+ *       each game frame and holds the game until the frame is drawn ({@link GameSurface#finish}), so the overlay is
+ *       drawn from the same state as the frame it is shown with. Panels alone stay where they are whatever the camera
+ *       does, so they never hold the game. Otherwise it asks as the game presents, and the
+ *       {@linkplain KrakenConfig#overlayFrameRate frame rate} caps the frames.
+ *   <li><b>Canvas pixels.</b> The image is the framebuffer's size, so text stays sharp on scaled displays, and the
  *       graphics handed to overlays is scaled so they draw in the client's canvas pixels, where {@code Perspective}
  *       results land.
  * </ul>
  *
- * <p>For the game, a frame is drawn into one image the framebuffer's size, and only the rows that hold pixels (and the
- * rows the last frame held, which it clears) are cleared and handed over, so a sparse overlay costs little.
+ * <p>A frame is drawn into one image, and only the rows that hold pixels (and the rows the last frame held, which it
+ * clears) are cleared and handed over, so a sparse overlay costs little.
  *
  * <p>Overlays start each frame with the font, size and panel background the settings give ({@link KrakenConfig}), and
  * each frame handed over is counted in {@link FrameRates}. After each frame the {@link OverlayEditor} hears where the
  * overlays went, so the user can drag them with Alt held, and while they do, the frames outline them.
  *
- * <p>Nothing is read or drawn while no overlay is added or the game area isn't showing.
+ * <p>Nothing is read or drawn while no overlay is added or the game has no framebuffer (it is minimized).
  */
 @Log(topic = "kraken")
 @Singleton
 public final class OverlayRenderer {
 
     /**
-     * The fastest frame rate for the game, whatever the settings file holds.
+     * The fastest frame rate, whatever the settings file holds.
      */
     static final int MAX_FRAME_RATE = 240;
-
-    /**
-     * The fastest frame rate for the window: the API polls about every 20 ms, and a frame is drawn at the end of a
-     * poll.
-     */
-    static final int WINDOW_MAX_FRAME_RATE = 50;
 
     /**
      * The bounds on the overlay font size, whatever the settings file holds.
@@ -73,15 +62,12 @@ public final class OverlayRenderer {
     private static final int MAX_FONT_SIZE = 72;
 
     private final OverlayManager manager;
-    private final GameOverlay window;
     private final GameSurface surface;
     private final OverlayEditor editor;
     private final ProcessAttacher attacher;
     private final KrakenConfig config;
     private final FrameRates frameRates;
     private final OverlayCompositor compositor;
-    private volatile Frame front;
-    private Frame back;
     private final FrameSchedule schedule = new FrameSchedule();
     private boolean failing;
 
@@ -92,7 +78,7 @@ public final class OverlayRenderer {
     private int fontSize;
 
     /**
-     * The image frames for the game are drawn into, and the rows its last frame held. Poll thread only.
+     * The image frames are drawn into, and the rows its last frame held. Poll thread only.
      */
     private BufferedImage gameImage;
     private int gameTop;
@@ -104,15 +90,14 @@ public final class OverlayRenderer {
     private boolean gameShowing;
 
     /**
-     * The frame of the DLL's request the last frame for the game was drawn for. Poll thread only.
+     * The frame of the DLL's request the last frame was drawn for. Poll thread only.
      */
     private long drawnFrame;
 
     @Inject
-    OverlayRenderer(OverlayManager manager, GameOverlay window, GameSurface surface, OverlayEditor editor,
-                    ProcessAttacher attacher, KrakenConfig config, FrameRates frameRates) {
+    OverlayRenderer(OverlayManager manager, GameSurface surface, OverlayEditor editor, ProcessAttacher attacher,
+                    KrakenConfig config, FrameRates frameRates) {
         this.manager = manager;
-        this.window = window;
         this.surface = surface;
         this.editor = editor;
         this.attacher = attacher;
@@ -120,25 +105,6 @@ public final class OverlayRenderer {
         this.frameRates = frameRates;
         Font font = UIManager.getFont("Label.font");
         this.compositor = new OverlayCompositor(font, font.deriveFont(Font.BOLD));
-        window.addPainter(new OverlayPainter() {
-            @Override
-            public boolean isActive() {
-                // Not just the attacher's state: once the game exits, the poll loop stops and the last frame stays
-                GameSession session = attacher.attached();
-                return front != null && session != null && session.isAttached();
-            }
-
-            @Override
-            public void paint(OverlayContext overlay) {
-                Frame frame = front;
-                if (frame != null) {
-                    synchronized (frame) {
-                        overlay.getGraphics().drawImage(frame.image, 0, 0, overlay.getWidth(), overlay.getHeight(),
-                                null);
-                    }
-                }
-            }
-        });
         attacher.addFrameListener(this::frame);
         surface.setDrawListener(this::drawRequested);
     }
@@ -178,50 +144,31 @@ public final class OverlayRenderer {
 
     private void draw(GameSession session, GameSurface.DrawRequest request) {
         List<Overlay> overlays = manager.getOverlays();
-        if (surface.isAvailable()) {
-            clear();
-            surface.setSync(config.syncOverlays() && !overlays.isEmpty());
-            drawInGame(session, overlays, request);
-            return;
-        }
-        surface.setSync(false);
-        gameShowing = false;
-        GameOverlay.Surface area = window.getSurface();
-        if (overlays.isEmpty() || area == null) {
-            clear();
+        if (!surface.isAvailable()) {
+            // No framebuffer to draw into: the game is minimized, or the hook is connecting again
+            surface.setSync(false);
+            gameShowing = false;
             editor.nothingDrawn();
             return;
         }
-        if (!due(front == null, WINDOW_MAX_FRAME_RATE)) {
-            return;
-        }
-        int canvasWidth = session.client().getCanvasWidth();
-        int canvasHeight = session.client().getCanvasHeight();
-        if (canvasWidth < 1 || canvasHeight < 1) {
-            clear();
-            editor.nothingDrawn();
-            return;
-        }
-        int width = area.deviceWidth();
-        int height = area.deviceHeight();
-        applyStyle();
-        Frame frame = back != null && back.fits(width, height) ? back : new Frame(width, height);
-        synchronized (frame) {
-            Graphics2D g = frame.image.createGraphics();
-            try {
-                g.setComposite(AlphaComposite.Clear);
-                g.fillRect(0, 0, width, height);
-                g.setComposite(AlphaComposite.SrcOver);
-                g.scale(width / (double) canvasWidth, height / (double) canvasHeight);
-                compose(g, overlays, canvasWidth, canvasHeight);
-            } finally {
-                g.dispose();
+        surface.setSync(config.syncOverlays() && followsScene(overlays));
+        drawInGame(session, overlays, request);
+    }
+
+    /**
+     * Whether any overlay places itself over the scene, and so has to be drawn from the same moment as the game's
+     * frame to stay on what it marks.
+     *
+     * @param overlays the overlays being drawn
+     * @return true if one of them is at {@link OverlayPosition#DYNAMIC}
+     */
+    static boolean followsScene(List<Overlay> overlays) {
+        for (Overlay overlay : overlays) {
+            if (OverlayManager.effectivePosition(overlay) == OverlayPosition.DYNAMIC) {
+                return true;
             }
         }
-        back = front;
-        front = frame;
-        window.refresh();
-        frameRates.overlayFrameDrawn();
+        return false;
     }
 
     /**
@@ -260,16 +207,15 @@ public final class OverlayRenderer {
      * Whether a frame is due at the {@linkplain KrakenConfig#overlayFrameRate frame rate}, moving the schedule on if so.
      *
      * @param restart true when no frame is on screen yet, so one is due at once and the schedule starts over
-     * @param maxRate the fastest rate the target takes, whatever the settings ask
      * @return true to draw a frame now
      */
-    private boolean due(boolean restart, int maxRate) {
-        long interval = 1_000_000_000L / Math.max(1, Math.min(maxRate, config.overlayFrameRate()));
+    private boolean due(boolean restart) {
+        long interval = 1_000_000_000L / Math.max(1, Math.min(MAX_FRAME_RATE, config.overlayFrameRate()));
         return schedule.due(System.nanoTime(), interval, restart);
     }
 
     /**
-     * Whether a frame for the game is due, moving the schedule on if so. Once the DLL asks for frames, one is due for
+     * Whether a frame is due, moving the schedule on if so. Once the DLL asks for frames, one is due for
      * each request since the last frame drawn: always for a game frame waiting on it, otherwise at most at the frame
      * rate. The game shows only the frame drawn for it (with frame sync) or the newest one, so drawing more often would
      * waste frames, and drawing on a timer instead would leave some game frames showing an older one. Before the first
@@ -287,7 +233,7 @@ public final class OverlayRenderer {
             drawnFrame = request.frame();
             return true;
         }
-        if (!due(fresh, MAX_FRAME_RATE)) {
+        if (!due(fresh)) {
             return false;
         }
         drawnFrame = request == null ? 0 : request.frame();
@@ -295,8 +241,8 @@ public final class OverlayRenderer {
     }
 
     /**
-     * Draws a frame for the game if one is due, at the framebuffer's size, and hands it to the {@link GameSurface}. With
-     * no overlays, hands over one empty frame to clear the last, then reads and draws nothing.
+     * Draws a frame if one is due, at the framebuffer's size, and hands it to the {@link GameSurface}. With no
+     * overlays, hands over one empty frame to clear the last, then reads and draws nothing.
      *
      * @param session  the attached API
      * @param overlays the overlays, in drawing order
@@ -437,17 +383,6 @@ public final class OverlayRenderer {
     }
 
     /**
-     * Drops the last frame, so the overlay window stops showing it.
-     */
-    private void clear() {
-        if (front != null) {
-            front = null;
-            back = null;
-            window.refresh();
-        }
-    }
-
-    /**
      * When frames are due: at most one an interval. A frame that is due moves the schedule on by one interval, so the
      * average rate holds on a poll that doesn't divide the interval, and a call that isn't due leaves it alone, so
      * however often it is asked, the schedule never runs ahead of the clock.
@@ -474,21 +409,6 @@ public final class OverlayRenderer {
             next = restart || !started || now - next > interval ? now + interval : next + interval;
             started = true;
             return true;
-        }
-    }
-
-    /**
-     * One frame's image.
-     */
-    private static final class Frame {
-        private final BufferedImage image;
-
-        Frame(int width, int height) {
-            image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
-        }
-
-        boolean fits(int width, int height) {
-            return image.getWidth() == width && image.getHeight() == height;
         }
     }
 }

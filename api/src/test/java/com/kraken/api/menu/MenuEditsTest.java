@@ -102,9 +102,6 @@ class MenuEditsTest {
     @Test
     void theSeedMappingSupportsEdits() {
         assertTrue(edits.isSupported());
-        assertTrue(edits.isAvailable());
-        edits.setHook(null);
-        assertFalse(edits.isAvailable());
     }
 
     @Test

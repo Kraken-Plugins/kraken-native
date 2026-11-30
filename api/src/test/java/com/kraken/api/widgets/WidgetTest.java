@@ -141,7 +141,6 @@ class WidgetTest {
     @Test
     void writesWithoutAHookAreDroppedAndOnlyClearingAListenerIsSupported() {
         Widget item = client.getWidget(INVENTORY, 0).getChild(0);
-        assertFalse(client.getComponentWrites().isAvailable());
         item.setDragDeadTime(30);
         assertEquals(5, item.getDragDeadTime(), "a dropped write leaves the snapshot alone");
 

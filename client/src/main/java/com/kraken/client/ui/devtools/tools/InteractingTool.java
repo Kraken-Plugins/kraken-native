@@ -2,17 +2,17 @@ package com.kraken.client.ui.devtools.tools;
 
 import com.kraken.api.Client;
 import com.kraken.api.GameSession;
-import com.kraken.api.Point;
 import com.kraken.api.actor.Actor;
 import com.kraken.api.actor.NPC;
 import com.kraken.api.actor.Player;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignT;
 
 import java.awt.*;
@@ -56,21 +56,18 @@ final class InteractingTool extends DevTool<Listing<InteractingTool.Row>> {
     @Override
     protected Listing<Row> read(GameSession session) {
         Client client = session.client();
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         List<Row> rows = new ArrayList<>();
         for (Player player : client.getPlayers()) {
-            add(rows, marks, projector, "p" + player.getId(),
-                    "Player " + player.getId() + " " + player.getName(), player);
+            add(rows, marks, "p" + player.getId(), "Player " + player.getId() + " " + player.getName(), player);
         }
         for (NPC npc : client.getNpcs()) {
-            add(rows, marks, projector, "n" + npc.getIndex(), "NPC " + npc.getIndex() + " " + npc.getName(), npc);
+            add(rows, marks, "n" + npc.getIndex(), "NPC " + npc.getIndex() + " " + npc.getName(), npc);
         }
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
-    private static void add(List<Row> rows, Marks.Builder marks, Projector projector, String key, String source,
-                            Actor actor) {
+    private static void add(List<Row> rows, Marks.Builder marks, String key, String source, Actor actor) {
         if (!actor.isInteracting()) {
             return;
         }
@@ -78,17 +75,18 @@ final class InteractingTool extends DevTool<Listing<InteractingTool.Row>> {
         WorldPoint at = actor.getWorldLocation();
         WorldPoint to = target == null ? null : target.getWorldLocation();
         rows.add(new Row(key, source, Actors.target(actor), NpcsTool.distance(at, to)));
-        if (marks != null && at != null) {
-            Point a = projector.above(at.getPlane(), actor.getLocalLocation(), LIFT);
-            Point b = target == null || to == null ? null
-                    : projector.above(to.getPlane(), target.getLocalLocation(), LIFT);
-            marks.line(a == null || b == null ? null : new Point[]{a, b}, LINE);
+        if (marks != null && at != null && target != null && to != null) {
+            Anchor from = marks.actor(actor);
+            Anchor end = marks.actor(target);
+            if (from != null && end != null) {
+                marks.line(from.lift(LIFT), end.lift(LIFT), LINE);
+            }
         }
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

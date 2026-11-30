@@ -11,11 +11,8 @@ The client build compiles the native hook from C++, and found no compiler. Eithe
 
 * install [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) (free) with the **Desktop
   development with C++** workload, then build again; or
-* build without the hook, and do without what it adds (see [The native hook](client.md#the-native-hook)):
-
-  ```powershell
-  ./gradlew :client:run -x buildNativeHook
-  ```
+* skip the hook build to compile and run the tests (`./gradlew :client:test -x buildNativeHook`). A client built that
+  way can't attach, as the game needs the hook (see [The native hook](client.md#the-native-hook)).
 
 A 64-bit MinGW `g++` on `PATH` also works, but builds the hook without its crash guards, so use Visual Studio if you
 can.
@@ -89,17 +86,24 @@ switched off; switch it on again once the cause is fixed.
 
 ## The Native Hook
 
-If overlays are drawn in a window over the game instead of inside it, highlights don't appear, or **Game FPS** shows
-`–`, the native hook isn't connected. The console says why:
+Kraken needs its native hook to attach. If it can't be injected, the console shows `Could not inject the native hook
+into osclient.exe` as an error, the status line reads `Could not inject the native hook. See the console.`, and
+plugins don't start. The line below it says why:
 
 | Console message | What it means |
 |---|---|
-| `kraken_hook.dll was not found on the classpath` | The client was built with `-x buildNativeHook`. Build with a C++ toolchain to include it |
-| `Native event hook: mapping 241.3 has no hookable events or drawing functions` | The mapping has none of the functions the hook needs. Re-run the updater |
-| `Could not install the native event hook` | Loading it into the game failed. The stack trace below it says how. Security software that blocks loading code into other processes can cause this |
-| `Native event hook disconnected; back on the timer poll until it reconnects.` | The connection dropped. It reconnects on its own |
+| `kraken.hook.dll names <path>, which doesn't exist` | The `kraken.hook.dll` property points at a missing file. Fix the path or remove the property |
+| `kraken_hook.dll isn't on the classpath; build and bundle it with ./gradlew :client:buildNativeHook` | The client was built with `-x buildNativeHook`. Build with a C++ toolchain to include the DLL |
+| `Could not extract kraken_hook.dll from the classpath` | Kraken couldn't copy the DLL to a temporary file. Check that `%TEMP%` is writable |
+| `Could not listen for the native hook on port 42069` | Something else is using the port, such as another Kraken. Close it and attach again |
+| `kraken_hook.dll didn't connect within 15 seconds of being injected` | The game loaded the DLL but it never reported back. Security software that blocks loading code into other processes can cause this |
+| `Mapping <version> has no raise site for <NAME>`, or a missing `functions.<name>` | The game's mapping lacks a function the hook needs. Re-run the updater |
+| `kraken_hook.dll installed <n> of <m> requested hooks for client <version>` | The hook couldn't install on some of the game's functions, usually because the mapping points at the wrong place. Re-run the updater |
+| `kraken_hook.dll couldn't set up <features>: mapping <version> lacks what they need` | The game's mapping is missing what those features need. Re-run the updater |
 
-Everything else keeps working without the hook.
+While the game is running, `Native event hook disconnected; it connects again within a second.` means the connection
+dropped. The hook reconnects on its own. Menu actions and widget writes are dropped meanwhile, and highlights, menu
+rules, visibility rules and drawings are sent again once it's back.
 
 ## Settings
 

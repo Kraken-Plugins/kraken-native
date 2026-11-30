@@ -17,8 +17,12 @@ Tools only read the game while they're showing, so leaving them off costs nothin
 on and each tool's options, but not which windows were open. Rows in grey are planned tools; turn off **Show planned
 tools** to hide them.
 
-Dev tool overlays are always drawn in the window over the game, even when the native hook draws plugin overlays in
-the game, and they can't be moved.
+What a tool marks on the scene (tiles, outlines, lines, names) is drawn inside the game's own frames by the
+native hook, so the marks stay on what they mark while the camera moves. A tool reads the game about
+seven times a second, so a new NPC or object gets its mark within a moment, and a mark on an NPC or a player follows
+it between reads. Info panels and the Widget Inspector's
+outlines are painted on the overlay. A projectile or a spot animation is marked where it was at the last
+read, so its mark steps along behind it. Dev tool overlays can't be moved.
 
 ## Actors
 

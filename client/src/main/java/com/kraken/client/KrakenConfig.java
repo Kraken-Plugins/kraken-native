@@ -179,26 +179,26 @@ public interface KrakenConfig extends Config {
     }
 
     /**
-     * Whether the game waits at the end of each frame for that frame's overlay, so overlays are drawn from the same
-     * moment of the game as the frame they're shown with. Needs the native hook, and a mapping that names the GL
-     * device's frame queue.
+     * Whether the game waits at the end of each frame for that frame's overlay while an overlay that follows the
+     * scene is drawn, so it is drawn from the same moment of the game as the frame it's shown with.
      *
      * @return true to keep overlays in step with the game
      */
     @ConfigItem(keyName = "syncOverlays", name = "Keep in step with the game",
-            description = "Draw each overlay frame from the same moment as the game frame it's shown with, so "
-                    + "outlines and labels stay on what they mark while the camera or the player moves. The game "
-                    + "waits for each overlay frame (up to 10 ms), so overlays that are slow to draw cost game frame "
-                    + "rate. Needs the native hook.",
+            description = "While something that follows the scene is painted on the overlay, draw each "
+                    + "overlay frame from the same moment as the game frame it's shown with, so it stays on what it "
+                    + "marks while the camera or the player moves. The game waits for each such frame (up to "
+                    + "10 ms), which costs game frame rate. Panels alone never make the game wait, and neither do "
+                    + "the tiles, lines and labels plugins draw on the scene, which the native hook places in the "
+                    + "game's own frames.",
             position = 31, section = overlays)
     default boolean syncOverlays() {
         return true;
     }
 
     /**
-     * The most overlay frames to draw a second, while they aren't kept in step with the game: inside the game,
-     * overlays are redrawn with each frame the game draws, up to this; in the window over the game, at this rate, up
-     * to 50.
+     * The most overlay frames to draw a second, while they aren't kept in step with the game: overlays are redrawn
+     * with each frame the game draws, up to this.
      *
      * @return the frame rate
      */
@@ -206,9 +206,8 @@ public interface KrakenConfig extends Config {
     @Units(Units.FPS)
     @ConfigItem(keyName = "overlayFrameRate", name = "Frame rate",
             description = "The most times a second plugin overlays are redrawn while they aren't kept in step with "
-                    + "the game. Inside the game they're redrawn with each frame the game draws, up to this; below "
-                    + "the game's frame rate, they lag behind the scene. Every frame reads the game, so a higher rate "
-                    + "costs more. Without the native hook, at most 50.",
+                    + "the game. They're redrawn with each frame the game draws, up to this; below the game's frame "
+                    + "rate, they lag behind the scene. Every frame reads the game, so a higher rate costs more.",
             position = 32, section = overlays)
     default int overlayFrameRate() {
         return 240;
@@ -249,38 +248,6 @@ public interface KrakenConfig extends Config {
             description = "The colour behind overlay panels.", position = 35, section = overlays)
     default Color overlayBackground() {
         return ComponentConstants.STANDARD_BACKGROUND_COLOR;
-    }
-
-    /**
-     * Whether plugins that can draw their world overlays (tiles and names that follow NPCs) inside the game's own
-     * frames do so: the native hook places them anew in every frame, from that frame's camera and positions, and the
-     * game never waits for them. NPC Indicators can. Needs the native hook.
-     *
-     * @return true to draw world overlays in the game's frames
-     */
-    @ConfigItem(keyName = "worldOverlaysInFrame", name = "Draw world overlays in the game's frame",
-            description = "Plugins that support it (NPC Indicators) draw their tiles and names inside the game's own "
-                    + "frames. They're placed in every frame from that frame's camera and positions, so they stay on "
-                    + "what they mark while the camera, the player or an NPC moves, and the game never waits for "
-                    + "them. Experimental. Needs the native hook.",
-            position = 36, section = overlays)
-    default boolean worldOverlaysInFrame() {
-        return false;
-    }
-
-    /**
-     * Whether plugins drawing their world overlays in the game's frames also draw them the old way, in magenta, to
-     * compare the two.
-     *
-     * @return true to draw both
-     */
-    @ShowIf(key = "worldOverlaysInFrame", values = {"true"})
-    @ConfigItem(keyName = "compareWorldOverlays", name = "Compare with the overlay",
-            description = "Also draw the same tiles and names the old way, on the overlay, in magenta, to compare "
-                    + "the two side by side.",
-            position = 37, section = overlays)
-    default boolean compareWorldOverlays() {
-        return false;
     }
 
     /**

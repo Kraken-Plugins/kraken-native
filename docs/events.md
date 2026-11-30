@@ -3,8 +3,7 @@
 Every event the API posts, in `com.kraken.api.events`. Subscribe with a `@Subscribe` method that takes the event; see
 [Events](api.md#events) in the API guide for how they're made and the rules for spawns.
 
-All of them work without the native hook except the three marked **Hook only**. The hook makes the rest arrive the
-moment the game raises them instead of on the API's next read, which is up to 20 ms later. For a few, marked
+The native hook makes them arrive the moment the game raises them. For a few, marked
 *sharper with the hook*, it also catches changes that undo themselves between two reads, such as an interface closed
 and reopened at once.
 
@@ -88,9 +87,9 @@ The game runs scripts (CS2) for most of its interface work. These events come st
 
 | Event | Posted when | Carries |
 |---|---|---|
-| `ScriptPreFired` | **Hook only.** A script is about to run | `scriptId`, `scriptEvent` (null for a script another script called) |
-| `ScriptPostFired` | **Hook only.** A script returns | `scriptId` |
-| `FakeXpDrop` | **Hook only.** The game shows an XP drop for a skill already at 200M XP | `skill`, `xp` |
+| `ScriptPreFired` | A script is about to run | `scriptId`, `scriptEvent` (null for a script another script called) |
+| `ScriptPostFired` | A script returns | `scriptId` |
+| `FakeXpDrop` | The game shows an XP drop for a skill already at 200M XP | `skill`, `xp` |
 
 During a `ScriptPreFired` or `ScriptPostFired` handler, `client.getIntStack()` and `getObjectStack()` return the
 script's stacks as they were at that moment.

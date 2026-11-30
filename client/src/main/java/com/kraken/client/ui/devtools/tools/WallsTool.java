@@ -3,16 +3,17 @@ package com.kraken.client.ui.devtools.tools;
 import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.Point;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.scene.Tile;
 import com.kraken.api.scene.TileObject;
 import com.kraken.api.scene.WallObject;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
 import com.kraken.client.ui.devtools.ToolOption;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignW;
 
 import java.awt.*;
+import java.util.List;
 
 /**
  * Walls (and doors, fences...) around you, outlined over the game with their ids.
@@ -36,19 +37,18 @@ final class WallsTool extends DevTool<Marks> {
     @Override
     protected Marks read(GameSession session) {
         Client client = session.client();
-        Projector projector = Projector.of(session);
-        if (projector == null) {
+        Marks.Builder marks = Marks.Builder.of(client);
+        if (marks == null) {
             return null;
         }
-        Marks.Builder marks = new Marks.Builder(projector);
         for (TileObject object : Scenery.objectsAround(client, GameObjectsTool.RADIUS)) {
             if (object instanceof WallObject) {
                 Tile tile = object.getTile();
                 Point scene = tile.getSceneLocation();
-                marks.outline(projector.tile(tile.getPlane(), scene.getX(), scene.getY()), COLOR, FILL);
+                marks.outline(tile.getPlane(), scene.getX(), scene.getY(), COLOR, FILL);
                 if (ids.isOn()) {
                     marks.label(String.valueOf(object.getId()),
-                            projector.tileCenter(tile.getPlane(), scene.getX(), scene.getY(), 0), COLOR);
+                            marks.tile(tile.getPlane(), scene.getX(), scene.getY()), COLOR);
                 }
             }
         }
@@ -56,7 +56,7 @@ final class WallsTool extends DevTool<Marks> {
     }
 
     @Override
-    protected void paintOverlay(Marks marks, OverlayContext overlay) {
-        marks.paint(overlay);
+    protected List<DrawItem> sceneItems(Marks marks) {
+        return marks.items();
     }
 }

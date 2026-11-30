@@ -6,12 +6,13 @@ import com.kraken.api.actor.Player;
 import com.kraken.api.collision.CollisionData;
 import com.kraken.api.coords.LocalPoint;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.Ikon;
 
 import java.awt.*;
+import java.util.List;
 
 /**
  * Highlights the tiles around you that pass a collision check from your tile: {@code lineOfWalk} for "Valid movement"
@@ -64,8 +65,8 @@ final class MovementTool extends DevTool<Marks> {
         Player self = client.getLocalPlayer();
         LocalPoint local = self == null ? null : self.getLocalLocation();
         WorldPoint world = self == null ? null : self.getWorldLocation();
-        Projector projector = local == null ? null : Projector.of(session);
-        CollisionData map = projector == null ? null : TileFlagsTool.collisionMap(client, world.getPlane());
+        Marks.Builder marks = local == null || world == null ? null : Marks.Builder.of(client);
+        CollisionData map = marks == null ? null : TileFlagsTool.collisionMap(client, world.getPlane());
         if (map == null) {
             return null;
         }
@@ -73,7 +74,6 @@ final class MovementTool extends DevTool<Marks> {
         int sx = local.getSceneX();
         int sy = local.getSceneY();
         int radius = sight ? TileFlagsTool.RADIUS : 1;
-        Marks.Builder marks = new Marks.Builder(projector);
         for (int x = sx - radius; x <= sx + radius; x++) {
             for (int y = sy - radius; y <= sy + radius; y++) {
                 if (x == sx && y == sy) {
@@ -81,7 +81,7 @@ final class MovementTool extends DevTool<Marks> {
                 }
                 boolean ok = sight ? map.lineOfSight(sx, sy, x, y) : map.lineOfWalk(sx, sy, x, y);
                 if (ok) {
-                    marks.outline(projector.tile(plane, x, y), sight ? SIGHT : WALK, sight ? SIGHT_FILL : WALK_FILL);
+                    marks.outline(plane, x, y, sight ? SIGHT : WALK, sight ? SIGHT_FILL : WALK_FILL);
                 }
             }
         }
@@ -89,7 +89,7 @@ final class MovementTool extends DevTool<Marks> {
     }
 
     @Override
-    protected void paintOverlay(Marks marks, OverlayContext overlay) {
-        marks.paint(overlay);
+    protected List<DrawItem> sceneItems(Marks marks) {
+        return marks.items();
     }
 }

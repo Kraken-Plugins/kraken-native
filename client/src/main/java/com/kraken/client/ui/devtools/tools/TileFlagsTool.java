@@ -2,18 +2,18 @@ package com.kraken.client.ui.devtools.tools;
 
 import com.kraken.api.Client;
 import com.kraken.api.GameSession;
-import com.kraken.api.Point;
 import com.kraken.api.actor.Player;
 import com.kraken.api.collision.CollisionData;
 import com.kraken.api.collision.CollisionDataFlag;
 import com.kraken.api.coords.LocalPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
 import com.kraken.client.ui.devtools.ToolOption;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignF;
 
 import java.awt.*;
+import java.util.List;
 
 /**
  * Collision flags on the tiles around you ({@link com.kraken.api.scene.WorldView#getCollisionMaps}): blocked tiles
@@ -52,15 +52,14 @@ final class TileFlagsTool extends DevTool<Marks> {
         Client client = session.client();
         Player self = client.getLocalPlayer();
         LocalPoint local = self == null ? null : self.getLocalLocation();
-        Projector projector = local == null ? null : Projector.of(session);
+        Marks.Builder marks = local == null ? null : Marks.Builder.of(client);
         int plane = self == null || self.getWorldLocation() == null ? 0 : self.getWorldLocation().getPlane();
-        CollisionData map = projector == null ? null : collisionMap(client, plane);
+        CollisionData map = marks == null ? null : collisionMap(client, plane);
         if (map == null) {
             return null;
         }
         int sx = local.getSceneX();
         int sy = local.getSceneY();
-        Marks.Builder marks = new Marks.Builder(projector);
         for (int x = sx - RADIUS; x <= sx + RADIUS; x++) {
             for (int y = sy - RADIUS; y <= sy + RADIUS; y++) {
                 int flags = map.getBitFlags(x, y);
@@ -68,16 +67,15 @@ final class TileFlagsTool extends DevTool<Marks> {
                     continue;
                 }
                 if ((flags & BLOCKS_TILE) != 0) {
-                    marks.outline(projector.tile(plane, x, y), BLOCKED, BLOCKED_FILL);
+                    marks.outline(plane, x, y, BLOCKED, BLOCKED_FILL);
                 }
                 for (int side = 0; side < 4; side++) {
                     if ((flags & EDGE_FLAGS[side]) != 0) {
-                        marks.line(projector.edge(plane, x, y, side), WALL);
+                        marks.edge(plane, x, y, side, WALL);
                     }
                 }
                 if (values.isOn()) {
-                    Point centre = projector.tileCenter(plane, x, y, 0);
-                    marks.label(Integer.toHexString(flags), centre, VALUE);
+                    marks.label(Integer.toHexString(flags), marks.tile(plane, x, y), VALUE);
                 }
             }
         }
@@ -97,7 +95,7 @@ final class TileFlagsTool extends DevTool<Marks> {
     }
 
     @Override
-    protected void paintOverlay(Marks marks, OverlayContext overlay) {
-        marks.paint(overlay);
+    protected List<DrawItem> sceneItems(Marks marks) {
+        return marks.items();
     }
 }

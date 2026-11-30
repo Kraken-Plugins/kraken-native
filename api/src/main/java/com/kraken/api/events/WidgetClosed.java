@@ -25,8 +25,7 @@ public class WidgetClosed {
 
     /**
      * Whether the client dropped the interface's widgets as it closed it. False when the same interface is opened
-     * again in the same component right after, which is only seen while the native hook is connected; a close the poll
-     * notices is always an unload.
+     * again in the same component right after.
      */
     boolean unload;
 }

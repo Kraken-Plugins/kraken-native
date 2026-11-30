@@ -10,15 +10,14 @@ add options to the right-click menu while you hold Shift; most others choose wha
 name, id or tile. Settings that need something Kraken can't do yet are greyed out; hover over one to see what it
 needs.
 
-Several plugins draw better with the [native hook](client.md#the-native-hook) connected. With it, the game draws
-their outlines itself, around the model, following the camera, and through walls if you ask. Without it, Kraken
-outlines tiles in its overlay instead.
+Several plugins use the [native hook](client.md#the-native-hook), so the game draws their outlines itself, around the
+model, following the camera, and through walls if you ask.
 
 ## Tick Counter
 
 Counts game ticks while you're logged in, shows the count on the chatbox's Report button in place of the word "Report",
 and logs it to the console now and then. The count starts again when you log out or hop worlds, and the button says
-"Report" again when you switch the plugin off. It needs the [native hook](client.md#the-native-hook) to change the
+"Report" again when you switch the plugin off. It uses the [native hook](client.md#the-native-hook) to change the
 button.
 
 | Setting | Default | What it does |
@@ -44,23 +43,21 @@ Highlights the NPCs whose names you list, and can show when and where they respa
 
 | Setting | Default | What it does |
 |---|---|---|
-| Highlight hull | On | Outlines and fills the NPC's model. The game draws it, so it needs the native hook |
+| Highlight hull | On | Outlines and fills the NPC's model. The game draws it |
 | Highlight tile | Off | Outlines the tiles the NPC stands on |
 | Highlight true tile | Off | Outlines the tiles the server has the NPC on |
 | Highlight south west tile | Off | Outlines the NPC's south-west tile |
 | Highlight south west true tile | Off | Outlines the server's south-west tile of the NPC |
-| Highlight outline | Off | Outlines the NPC's model. The game draws it, so it needs the native hook |
+| Highlight outline | Off | Outlines the NPC's model. The game draws it |
 | Highlight color | Cyan | The outline and name colour |
 | Fill color | Cyan, faint | The fill colour |
 | Border width | 2 | How thick outlines are |
 | Outline feather | 0 | Not supported yet: the game's outline has no feather |
 
-The game draws hulls and outlines through walls. Without the native hook, NPCs with those styles get their tiles
-outlined instead.
+The game draws hulls and outlines through walls.
 
-With **Draw world overlays in the game's frame** on in Kraken's Settings (Overlays), the tiles and names are drawn
-inside the game's frames instead of on the overlay, and stay on the NPC while the camera, you or the NPC moves.
-**Compare with the overlay** also draws them the old way, in magenta, so you can see the difference.
+The tiles, names and respawn timers are drawn inside the game's frames, and stay on the NPC while the camera, you or
+the NPC moves.
 
 Hold Shift and right-click an NPC for these options, just above its **Examine**:
 
@@ -70,8 +67,6 @@ Hold Shift and right-click an NPC for these options, just above its **Examine**:
 | **Tag-All** / **Un-tag-All** | Adds the NPC's name to **NPCs to highlight**, or takes it out. Not shown for a name a `*` pattern matches |
 | **Tag color** | On a highlighted NPC: a colour for every NPC of its kind, from those in use nearby, **Pick color** (opens a colour picker) or **Reset** |
 | **Tag style** | On a highlighted NPC: one style for every NPC of its kind (hull, tile, true tile, south-west tile, south-west true tile or outline) in place of the render style settings, or **Reset** |
-
-The options need the native hook.
 
 ## Ground Items
 
@@ -102,6 +97,9 @@ Writes the names, quantities and values of items on the ground, coloured by valu
 The game sees the hotkey too, so holding Alt also does whatever Alt does in the game. Clicking an item's name while
 holding the hotkey to add it to a list isn't available yet.
 
+The names are drawn inside the game's frames, so they stay on their tiles while the camera moves. With **Highlight
+tiles** on, the tiles are drawn by the game itself (see [marked tiles](#marked-tiles)).
+
 ## Ground Markers
 
 Marks tiles. Marks are kept per region, so they come back whenever you're nearby, and move between players or
@@ -127,7 +125,7 @@ Hold Shift and right-click a tile for these options, just below **Walk here**:
 | **Label Tile** | On a marked tile: asks for text to write on it. Leave it empty to take the label off |
 | **Color Tile** | On a marked tile: a colour in use nearby, **Pick** (opens a colour picker), or **Reset all**, which puts every mark in the region back to the tile colour after asking |
 
-The options need the native hook. The label and colour are asked for in small windows over the game, as Kraken can't
+The label and colour are asked for in small windows over the game, as Kraken can't
 type into the chatbox. Marks are drawn within 32 tiles of you, on your plane. Marks don't show in instances yet.
 
 ## Menu Entry Swapper
@@ -205,6 +203,13 @@ the deposit box, group storage, the Chambers of Xeric storage, the seed vault an
 
 Shift and Control are checked once a client tick, so a very quick tap can be missed.
 
+### Marked Tiles
+
+Ground Markers, Tile Indicators and Ground Items mark tiles with the game's own tile highlights: the game draws them inside its scene, so they sit under the interface and behind walls, and never
+trail the camera. Two things differ from the plugins' settings because of it: a tile's fill takes its outline's
+colour (at the fill's opacity), and the game offers 32 tile styles in all, so with more colours than that in view the
+extra ones are drawn over the game's frame instead, in their exact colours. Labels are always drawn over the frame.
+
 ## Tile Indicators
 
 Marks the tile you're walking to, the tile under the mouse and the tile you stand on.
@@ -228,10 +233,10 @@ loaded area, and new ones as they appear.
 | Objects | | Comma-separated names or ids, such as `Bank booth, Oak tree, 10355`. Numbers are ids, anything else a full name. Case doesn't matter |
 | Colour | Yellow | The outline's colour |
 | Outline width | 2 px | 1 to 4 pixels |
-| Outline the model | On | Outlines the object's model. Needs the native hook |
-| Outline the tiles | Off | Outlines the tiles the object covers. Without the native hook, tiles are always outlined |
-| Draw through walls | Off | Keeps the outline visible behind other scenery. Needs the native hook |
-| Show names | Off | Writes each object's name on it |
+| Outline the model | On | Outlines the object's model |
+| Outline the tiles | Off | Outlines the tiles the object covers |
+| Draw through walls | Off | Keeps the outline visible behind other scenery |
+| Show names | Off | Writes each object's name on it, inside the game's frames |
 
 To find an object's name or id, turn on the **Game objects** [dev tool](dev-tools.md) and look at it.
 

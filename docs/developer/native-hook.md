@@ -101,8 +101,7 @@ sequenceDiagram
     participant CI as CallbackInjector
     participant OS as Windows
     participant DLL as kraken_hook.dll
-    PA->>NES: install() from the attach listener
-    NES->>NES: kraken-hook-install thread starts
+    PA->>NES: connect() on the attach thread
     NES->>NES: extract DLL to TEMP, build handshake from the mapping
     NES->>NES: bind 127.0.0.1:42069, start kraken-hook-server
     NES->>CI: inject(pid, dll)
@@ -116,17 +115,18 @@ sequenceDiagram
     DLL->>NES: connect to 127.0.0.1:42069
     NES->>DLL: handshake
     DLL->>NES: STATUS
+    NES-->>PA: connect() returns
 ```
 
 Step by step:
 
-1. **When.** After the API attaches, `KrakenClient` registers an attach listener that calls
-   `NativeEventServer.install()`. Only the first call does anything; the work runs on a thread named
-   `kraken-hook-install`.
+1. **When.** After the API attaches and the session injector exists, `ProcessAttacher` calls
+   `NativeEventServer.connect()` on the `kraken-api-attach` thread. It returns once the DLL's STATUS arrives, or
+   throws, and a throw fails the attach.
 2. **Which DLL.** The client jar carries the DLL as the resource `native/kraken_hook.dll`, staged there by the
    `buildNativeHook` Gradle task. `LoadLibraryA` needs a file, so the server copies it to
    `%TEMP%\kraken_hook<random>.dll`, marked for deletion on exit. `-Dkraken.hook.dll=<path>` injects a DLL on disk
-   instead; a path that doesn't exist is logged and the bundled DLL is used.
+   instead; a path that doesn't exist is an error.
 3. **The handshake comes first.** The server builds the handshake bytes from the mapping (see
    [The Java Side](#the-java-side)), binds its server socket and starts the accept thread `kraken-hook-server` *before*
    injecting, so the DLL has something to connect to.
@@ -452,15 +452,13 @@ singleton (bound in `SessionModule`), so it exists once the API has attached and
   under `events.<NAME>`, it adds a slot with the mapping's fixed id or id register.
 * `NativeEvents.FUNCTIONS` lists the plain functions, each given a synthetic id from 1000 and four forwarded registers.
 * A function that raises several wanted events gets one slot; the longer plan and larger argument count win.
-* Events or functions the mapping lacks are logged (`no raise site for … it falls back to the poll`) and skipped.
+* An event or function the mapping lacks fails the connect: every hook site in `NativeEvents` is required.
 
-`drawing()` adds the `Client` global, `functions.appUpdate` and `functions.present` (0 when missing), and
+`connect()` adds the `Client` global, `functions.appUpdate` and `functions.present` (all required), and
 `NativeProtocol.scriptLayout(mapping)` adds the script block (empty unless every key it needs is mapped); the menu,
 key, visibility and component blocks follow the same way.
 
-**Serving.** `serve()` accepts one connection at a time. On each it sends the handshake, marks the session hooked
-with `GameSession.setHookConnected(true)` (reads now follow the raises, and the API's timer read becomes a 250 ms
-safety net), and reads messages until the socket closes. On STATUS it switches on what the DLL reports:
+**Serving.** `serve()` accepts one connection at a time. On each it sends the handshake, and reads messages until the socket closes. On STATUS it logs the counts, and if every feature bit is set it switches each on:
 
 | STATUS feature bit | Java turns on |
 |---|---|
@@ -472,20 +470,24 @@ safety net), and reads messages until the socket closes. On STATUS it switches o
 | `FEATURE_KEYS` (32) | `keyManager.setKeyHook(...)`: the key remapping sends `KEYS` |
 | `FEATURE_VISIBILITY` (64) | `session.setVisibilityHook(...)`: the entity visibility sends `VISIBILITY` |
 | `FEATURE_COMPONENTS` (128) | `session.setComponentHook(...)`: the widget setters' writes send `COMPONENTS` |
-| `FEATURE_FRAME_SYNC` (256) | `GameSurface.connected(..., true)`: the surface can turn frame sync on |
+| `FEATURE_FRAME_SYNC` (256) | Nothing to wire: the surface can always turn frame sync on |
 | `FEATURE_DRAW_LIST` (512) | `session.setDrawHook(...)`: the draw list sends `DRAW_SPRITES` and `DRAW_LIST` |
 
 Raise messages go to `GameSession.onNative`, script messages to `GameSession.onScript`, FPS to `FrameRates`, FRAME to
 `GameSurface.frame`, DRAW to `GameSurface.drawRequested` (which wakes the client thread to draw the overlay's next
 frame), and CALLS_DONE is logged when calls failed. `onEvent(name, consumer)` taps raw messages on the
-reader thread for diagnostics; nothing calls it yet. When the connection ends, everything above is switched off again and the API
-goes back to its 20 ms poll until the DLL reconnects.
+reader thread for diagnostics; nothing calls it yet. When the connection ends, everything above is switched off again until the DLL reconnects, and the server hands every
+hook over again on the next connection.
 
-**Status.** `getStatus()` says where the hook has got to: `NOT_INSTALLED` until `install`, `INJECTING` until the DLL
-connects, `CONNECTED`, `DISCONNECTED` after a dropped connection, and `UNAVAILABLE` when the DLL can't be found or
-injected, the mapping gives it nothing to hook, or the server socket fails. `getReport()` holds the last STATUS (hooks
-installed and requested, protocol, and `NativeProtocol.featureNames` of the feature bits) while connected, and null
-otherwise. The Kraken page shows both.
+**Connecting.** `connect()` finds the DLL, builds the handshake, binds the port, starts `kraken-hook-server`, injects
+the DLL and waits up to 15 seconds for its STATUS. Every feature bit is required (calls, overlay, frame rate,
+scripts, menu, keys, visibility, components, frame sync and draw list). On any failure it closes the server socket
+and any open connection and throws.
+
+**Report.** `getReport()` is `Report(installed, requested, protocol, missing)`: the last STATUS, with `missing` the
+feature names (`NativeProtocol.featureNames`) the DLL couldn't set up, empty for a working hook. `connect()` needs
+`installed` to equal `requested` and `missing` to be empty, and the hooks are only handed to the session for such a
+report. It is null only while the DLL is reconnecting after a dropped socket. The Kraken page shows the connection and the hook counts.
 
 **Sending.** `Connection.send` is synchronized, so whole frames from different threads (plugins' highlight calls, the
 overlay surface, the frame cap) never interleave. On exit, `flushOnExit` waits up to a second for the last call batch's
@@ -495,18 +497,29 @@ hook for exits that skip `ExitHandler`.
 
 ## Failure Handling
 
+The hook is required, so a failed `connect()` fails the attach: `ProcessAttacher` logs `Could not inject the native hook
+into osclient.exe` at `SEVERE` with the exception below it, closes the session and sets `FAILED`.
+
+| Situation | Exception text |
+|---|---|
+| `-Dkraken.hook.dll` names a missing file | `kraken.hook.dll names <path>, which doesn't exist` |
+| The client was built without the DLL | `kraken_hook.dll isn't on the classpath; build and bundle it with ./gradlew :client:buildNativeHook` |
+| The DLL can't be extracted | `Could not extract kraken_hook.dll from the classpath` |
+| The port is taken | `Could not listen for the native hook on port 42069` |
+| The DLL never reports back | `kraken_hook.dll didn't connect within 15 seconds of being injected` |
+| The mapping lacks a hook site | `Mapping <version> has no raise site for <NAME>`, or the mapping's own error for a missing `functions.<name>` or `globals.client` |
+| A raise site couldn't be hooked | `kraken_hook.dll installed <n> of <m> requested hooks for client <version>` |
+| The DLL couldn't set up some features | `kraken_hook.dll couldn't set up <feature names>: mapping <version> lacks what they need` |
+
+Once attached, these are what happens:
+
 | Situation | What happens | Console |
 |---|---|---|
-| The client was built without the DLL | No injection; events come from the poll | `kraken_hook.dll was not found on the classpath (build and bundle it with ./gradlew :client:buildNativeHook); events come from the timer poll alone.` |
-| The DLL can't be extracted | No injection | `Native event hook: could not extract kraken_hook.dll from the classpath` |
-| The mapping names nothing to hook | No injection | `Native event hook: mapping <v> has no hookable events or drawing functions; continuing on the timer poll.` |
-| No `appUpdate` / `present` in the mapping | No calls / overlay stays in the window | `Native event hook: no appUpdate in mapping …`, `… no present in mapping …` |
-| Bind or injection fails | No hook | `Could not install the native event hook` with a stack trace |
-| Some hooks don't install | The rest work | `Native event hook installed <n> of <m> requested hooks (…)` |
-| The connection drops | Back on the 20 ms poll; the DLL reconnects every second | `Native event hook disconnected; back on the timer poll until it reconnects.` |
+| Hooks installed | Logged with the counts | `Native event hook installed <n> of <n> requested hooks (protocol <p>).` |
+| The connection drops | Actions return `false` and component writes are dropped; the DLL reconnects within a second and the server hands every hook over again, and highlights, menu rules, visibility rules and the draw list are sent again | `Native event hook disconnected; it connects again within a second.` |
 | A malformed message | The connection is dropped and re-established | `Native event hook connection failed` |
 | Calls skipped or faulted | Logged per batch | `Native event hook: <n> of the calls in batch <b> faulted or were skipped (<r> ran)` |
-| Messages dropped (ring full) | The trackers' whole-read fallback covers them | `… message(s) dropped before seq …` (FINE) |
+| Messages dropped (ring full) | The next read covers them: the trackers compare the whole state | `… message(s) dropped before seq …` (FINE) |
 
 ## Building
 
@@ -533,7 +546,8 @@ flowchart LR
 * **MinHook** is downloaded on the first configure, pinned by commit in the URL and checked against its SHA-256. To build
   offline, pass `-DFETCHCONTENT_SOURCE_DIR_MINHOOK=<path>`.
 * **Incremental.** Gradle skips the compile while `src/`, `CMakeLists.txt` and `CMakePresets.json` are unchanged.
-  `-x buildNativeHook` leaves the DLL out of the jar.
+  `-x buildNativeHook` leaves the DLL out of the jar, which is enough to compile and run the tests but gives a client
+  that can't attach.
 
 ## Debugging
 

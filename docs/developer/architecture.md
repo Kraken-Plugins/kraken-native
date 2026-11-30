@@ -134,10 +134,10 @@ sequenceDiagram
     A->>S: GameSession.attach(pid, build, mapping)
     S->>G: OpenProcess, find the module base
     A->>A: session injector (SessionModule)
-    A->>P: attach listener: load and start plugins
-    A->>N: attach listener: install()
+    A->>N: connect()
     N->>G: inject kraken_hook.dll
     G->>N: connect, handshake, STATUS
+    A->>P: attach listener: load and start plugins
     A->>S: start(): the kraken-api-poll thread
     loop every 20 ms or on a raise
         S->>G: read state
@@ -173,7 +173,7 @@ Events come from comparing reads, and the hook only decides *when* to read.
 
 ```mermaid
 flowchart LR
-    subgraph POLL["Timer: 20 ms, or 250 ms with the hook"]
+    subgraph POLL["Safety timer: 250 ms"]
         T["timer"]
     end
     subgraph HOOK["kraken_hook.dll"]
@@ -188,8 +188,8 @@ flowchart LR
     B --> P["@Subscribe handlers"]
 ```
 
-* Without the hook, the timer reads every 20 ms. With it, reads follow the raises (the hooked `clientCycle` raises
-  once per 20 ms client cycle), and the 250 ms timer is only a safety net.
+* Reads follow the raises (the hooked `clientCycle` raises once per 20 ms client cycle), and the 250 ms timer is only
+  a safety net for dropped raises.
 * Ticks come from the game's own counters, never from a raise alone.
 * A tracker reads only while something subscribes to its events.
 * Where a diff could miss a change (an interface closed and reopened between two reads, a varc set and reset), the
@@ -217,16 +217,14 @@ See [In-game drawing](in-game-drawing.md#highlights) and [Menu actions](menu-act
 
 ### Drawing
 
-Overlays are Java2D, drawn on the client thread, then shown either inside the game's frame or in a window over it.
+Overlays are Java2D, drawn on the client thread, then shown inside the game's frame.
 
 ```mermaid
 flowchart LR
     A["Overlay.render(g)"] --> B["OverlayRenderer<br/>client thread, once per game frame"]
     B --> C["OverlayCompositor: one image"]
-    C --> D{"hook drawing?"}
-    D -- "yes" --> E["GameSurface: shared memory"]
+    C --> E["GameSurface: shared memory"]
     E --> F["present detour: texture, blend,<br/>then SwapBuffers"]
-    D -- "no" --> G["GameOverlay: click-through window"]
 ```
 
 See [In-game drawing](in-game-drawing.md#overlays).
@@ -237,8 +235,7 @@ See [In-game drawing](in-game-drawing.md#overlays).
 |---|---|---|
 | Kraken | Swing EDT | The frame, panels, settings pages, dev tool windows; plugin `startUp`/`shutDown` |
 | Kraken | `kraken-api-poll` | The **client thread**: queued tasks, event trackers and handlers, tick-end tasks, overlay rendering, dev tool reads |
-| Kraken | `kraken-api-attach` | Attaching the API and building the session injector |
-| Kraken | `kraken-hook-install` | Extracting and injecting the DLL |
+| Kraken | `kraken-api-attach` | Attaching the API, building the session injector, extracting and injecting the DLL and waiting for its STATUS |
 | Kraken | `kraken-hook-server` | Accepting the DLL's connection and reading its messages |
 | Kraken | `kraken-scheduler` | A shared scheduled executor for plugins and the client |
 | Kraken | `osclient-output` | Forwarding the game's console output to the log |
@@ -301,8 +298,8 @@ These hold across the codebase; changes should keep them.
   component writes made after looking the component up by id.
 * **Raises decide when to read; counters decide ticks.** The hook never replaces a read: trackers keep their
   whole-read fallback, so a dropped or unconfirmed message costs latency, not an event.
-* **Fail soft.** A missing optional key reads empty; a missing hook falls back to polling; a faulting call is skipped
-  under a guard. Only a missing required key stops the attach.
+* **Fail soft.** A missing optional key reads empty; a faulting call is skipped under a guard. A missing required key,
+  or a hook that can't be injected, stops the attach.
 * **Stable identity.** One handle per actor, pinned to its address plus its creation cycle (NPCs) or name (players),
   keeping its last values once gone. Tile objects are values; widgets, projectiles and inventories are snapshots.
 

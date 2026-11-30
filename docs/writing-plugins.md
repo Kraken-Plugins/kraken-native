@@ -328,11 +328,12 @@ lists the methods, the results and the mouse click setting.
 
 ## Overlays
 
+Overlays are for what belongs to the screen: a panel, a counter, a readout. What belongs to a place in the game
+world, such as a marked tile or a label over an NPC, goes to a world layer instead
+([drawing on the scene](#drawing-on-the-scene)), which keeps it on the scene while the camera moves.
+
 Extend `Overlay` and override `render(Graphics2D)`, or extend `OverlayPanel` for a panel of lines. Coordinates are game
-canvas pixels. `render` runs on the client thread, once per game frame while the native hook draws overlays in the
-game, or at the overlay frame rate set in Settings otherwise. With **Keep in step with the game** on (the default),
-the game waits at the end of each frame while `render` runs, so everything an overlay reads comes from the frame it is
-drawn over; keep `render` quick, since the game's frame rate waits on it. Overlays are not added
+canvas pixels. `render` runs on the client thread, once per game frame, up to the overlay frame rate set in Settings. Overlays are not added
 for you: inject yours into the plugin, add it with `overlayManager.add(overlay)` in `startUp` and remove it with
 `overlayManager.remove(overlay)` in `shutDown`.
 
@@ -373,31 +374,75 @@ class CountOverlay extends OverlayPanel {
 | `setPriority` | `Overlay.PRIORITY_LOW` to `PRIORITY_HIGHEST`. Higher sits nearer its corner, or on top for `DYNAMIC` |
 | `setMovable`, `setResizable` | Whether Alt-drag can move or resize it. Panels are both |
 
-To draw on things in the scene, project them to the canvas:
+Each overlay's placement is saved under its class name, so give your overlays distinct names.
 
-* `npc.getCanvasTilePoly()`, `tileObject.getCanvasTilePoly()`, `getCanvasTextLocation(...)`;
-* `Perspective.getCanvasTilePoly(client, localPoint)`, `Perspective.localToCanvas(client, localPoint, plane)`;
-* `LocalPoint.fromWorld(client.getTopLevelWorldView(), worldPoint)` to turn a world tile into a local point.
+An overlay at `DYNAMIC` can also draw on things in the scene by projecting them to the canvas
+(`npc.getCanvasTilePoly()`, `Perspective.localToCanvas(client, localPoint, plane)`, `OverlayUtil.renderPolygon`).
+It places them from a read of the game made after the frame was built, so they trail a moving camera, and with
+**Keep in step with the game** on the game waits at the end of each frame while `render` runs. Use it for shapes a
+world layer can't draw.
 
-`OverlayUtil` draws the common shapes: `renderPolygon`, `renderTextLocation`, `renderActorOverlay`,
-`renderActorTextOverlay`, `renderTileOverlay` and `renderImageLocation`. The Tile Indicators overlay is a short example:
+## Drawing on the Scene
+
+Inject `WorldOverlays`, take a `WorldLayer` in `startUp`, hand it everything to draw on each `ClientTick`, and close
+it in `shutDown`. The layer keeps what you gave it on the scene until you give it something else:
 
 ```java
-Player player = client.getLocalPlayer();
-WorldPoint position = player == null ? null : player.getWorldLocation();
-LocalPoint local = position == null ? null : LocalPoint.fromWorld(client.getTopLevelWorldView(), position);
-Polygon poly = local == null ? null : Perspective.getCanvasTilePoly(client, local);
-if (poly != null) {
-    OverlayUtil.renderPolygon(graphics, poly, config.highlightCurrentColor(), config.currentTileFillColor(),
-            new BasicStroke((float) config.currentTileBorderWidth()));
+@Inject
+private Client client;
+
+@Inject
+private WorldOverlays worldOverlays;
+
+private volatile WorldLayer layer;
+
+@Override
+protected void startUp() {
+    layer = worldOverlays.createLayer();
+}
+
+@Override
+protected void shutDown() {
+    layer.close();
+    layer = null;
+}
+
+@Subscribe
+public void onClientTick(ClientTick event) {
+    WorldLayer layer = this.layer;
+    if (layer == null) {
+        return;
+    }
+    Player me = client.getLocalPlayer();
+    if (me == null || me.getWorldLocation() == null) {
+        layer.clear();
+        return;
+    }
+    List<DrawItem> items = new ArrayList<>();
+    for (NPC npc : client.getNpcs()) {
+        Anchor at = Anchor.npc(npc);
+        items.add(new DrawItem.TileArea(at, npc.getFootprintSize(), npc.getFootprintSize(), Color.CYAN, null, 2));
+        items.add(DrawItem.Text.label(at.lift(240), npc.getName(), layer.font(), Color.CYAN));
+    }
+    layer.set(List.of(new TileMark(me.getWorldLocation(), Color.YELLOW, new Color(255, 255, 0, 40), 2)), items);
 }
 ```
 
-Each overlay's placement is saved under its class name, so give your overlays distinct names.
+A layer takes two kinds of thing:
 
-For outlines on NPCs, objects, items and tiles, [highlights](api.md#highlights) look better: the game draws them
-itself, around the model, following the camera. They need the native hook, so a plugin can draw its own outline as a
-fallback while `client.getHighlights().isAvailable()` is false, as NPC Indicators does.
+* `TileMark`: one world tile with an outline and a fill. The game draws it as one of its own tile highlights where it
+  can (inside the scene, under the interface), and it is drawn like an item otherwise, as when the game has no
+  highlight channel left for it.
+* Draw list items ([draw list](api.md#draw-list)): tile areas, paths, lines, sprites and text, each tied to an NPC, a
+  player or a world tile by an `Anchor`. The native hook places them in every frame of the game.
+
+`set` works out anew each time how things are drawn, so calling it every client tick is all a plugin has to do.
+Setting the same things again costs nothing. Nothing is drawn while the game isn't logged in. Build anchors from handles you already hold (`Anchor.npc(npc)`, `Anchor.tile(worldPoint)`)
+rather than reading positions: the hook finds the position itself, every frame. The Tile Indicators plugin is a short
+example, and NPC Indicators a longer one.
+
+For outlines around models (NPCs, objects, items), [highlights](api.md#highlights) look better: the game draws them
+itself, around the model, following the camera.
 
 ## Logging
 
@@ -427,7 +472,7 @@ Most of RuneLite's plugin API carries over, under `com.kraken` package names. Th
 | `net.runelite.api.*`, `net.runelite.client.*` | `com.kraken.api.*` for the game, `com.kraken.client.*` for plugins, settings and overlays |
 | `net.runelite.client.eventbus.Subscribe` | `com.kraken.api.eventbus.Subscribe` |
 | `clientThread.invoke(() -> value)` returning a value | Only `Runnable` and `BooleanSupplier` tasks |
-| `client.menuAction(...)` | `client.getActions()`, which needs the native hook and reports whether it sent |
+| `client.menuAction(...)` | `client.getActions()`, which reports whether it sent |
 | `@ConfigItem(hidden = ...)` with `hide`/`unhide` | `@ShowIf` |
 | Keybind settings and `KeyManager` | `Keybind` settings and `KeyManager` work, but Kraken only sees which keys are held: register a `HotkeyListener`, not a `KeyListener`, and a key can't be consumed or remapped |
 | Adding menu entries, consuming clicks | Not supported: Kraken can't change the game's menu |

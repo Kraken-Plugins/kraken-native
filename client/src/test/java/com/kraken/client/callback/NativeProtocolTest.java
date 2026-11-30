@@ -31,6 +31,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -42,6 +43,7 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -71,7 +73,7 @@ class NativeProtocolTest {
 
         byte[] magic = new byte[4];
         buf.get(magic);
-        assertArrayEquals("KRKA".getBytes(StandardCharsets.US_ASCII), magic);
+        assertArrayEquals("KRKB".getBytes(StandardCharsets.US_ASCII), magic);
         assertEquals(2, buf.getShort(), "slot count");
 
         assertEquals(0xc44d0L, buf.getLong());
@@ -437,10 +439,10 @@ class NativeProtocolTest {
                     "Scene.cameraTrig", "Client.camera.pos", "Client.zoomA", "Client.renderer", "Renderer.viewport",
                     "Viewport.centerX", "Viewport.centerY", "Viewport.offsetX", "Viewport.offsetY",
                     "Renderer.canvasWidth", "Renderer.canvasHeight", "Renderer.screenWidth",
-                    "Renderer.screenHeight"}) {
+                    "Renderer.screenHeight", "World.players", "World.baseX", "World.baseZ"}) {
                 assertEquals(mapping.offset(key), buf.getInt(), version + " " + key);
             }
-            assertEquals(0, buf.remaining(), "132 bytes, as the DLL reads them");
+            assertEquals(0, buf.remaining(), "144 bytes, as the DLL reads them");
         }
     }
 
@@ -468,27 +470,48 @@ class NativeProtocolTest {
         return Arrays.stream(version.split("\\.")).mapToInt(Integer::parseInt).toArray();
     }
 
+    /**
+     * Checks the next 22 bytes are an anchor.
+     *
+     * @param buf    the command, at an anchor
+     * @param anchor the anchor expected
+     */
+    private static void assertAnchor(ByteBuffer buf, WireDrawList.Anchor anchor) {
+        assertEquals(anchor.kind(), buf.get(), "anchor kind");
+        assertEquals(anchor.plane(), buf.get() & 0xff, "plane");
+        assertEquals(anchor.id(), buf.getInt(), "id");
+        assertEquals(anchor.check(), buf.getInt(), "check");
+        assertEquals(anchor.dx(), buf.getInt(), "dx");
+        assertEquals(anchor.dy(), buf.getInt(), "dy");
+        assertEquals(anchor.lift(), buf.getInt(), "lift");
+    }
+
     @Test
     void drawListFramesEachItemWithItsKindsBody() {
+        WireDrawList.Anchor npc = new WireDrawList.Anchor(WireDrawList.ANCHOR_NPC, WireDrawList.ANY_PLANE, 5, 1000,
+                -64, 64, 0);
+        WireDrawList.Anchor npcTile = new WireDrawList.Anchor(WireDrawList.ANCHOR_NPC_TILE, WireDrawList.ANY_PLANE,
+                6, 1001, 0, 0, 240);
+        WireDrawList.Anchor tile = new WireDrawList.Anchor(WireDrawList.ANCHOR_TILE, 2, 3205, 3210, 0, 0, 0);
+        WireDrawList.Anchor player = new WireDrawList.Anchor(WireDrawList.ANCHOR_PLAYER, WireDrawList.ANY_PLANE, 7,
+                0x12345678, 0, 0, 100);
         WireDrawList list = new WireDrawList(List.of(
-                WireDrawList.Item.tileArea(WireDrawList.ANCHOR_NPC, 5, 1000, -64, 64, 0, 2, 3, 0xff00ffff,
-                        0x1400ffff, 32),
-                WireDrawList.Item.sprite(WireDrawList.ANCHOR_NPC_TILE, 6, 1001, 0, 0, 240, 10, 20, 30, 12, -15,
-                        -9)));
+                new WireDrawList.TileArea(npc, 2, 3, 0xff00ffff, 0x1400ffff, 32),
+                new WireDrawList.Sprite(npcTile, 10, 20, 30, 12, -15, -9),
+                new WireDrawList.Path(tile, true, 0xffff0000, 0x20ff0000, 16,
+                        List.of(new WireDrawList.Offset(-64, -64), new WireDrawList.Offset(64, 70))),
+                new WireDrawList.Line(player, npc, 0xff00ff00, 24),
+                new WireDrawList.Text(tile, 0xffffff00, WireDrawList.EFFECT_OUTLINE, 2,
+                        List.of(new WireDrawList.Glyph(40, 50, 7, 9, -12, -8)))));
         byte[] command = NativeProtocol.drawList(list);
         ByteBuffer buf = ByteBuffer.wrap(command).order(ByteOrder.LITTLE_ENDIAN);
 
         assertEquals(command.length - 4, buf.getInt(), "the length counts the bytes after it");
         assertEquals(NativeProtocol.COMMAND_DRAW_LIST, buf.get());
-        assertEquals(2, buf.getShort(), "item count");
+        assertEquals(5, buf.getShort(), "item count");
 
         assertEquals(WireDrawList.TILE_AREA, buf.get());
-        assertEquals(WireDrawList.ANCHOR_NPC, buf.get());
-        assertEquals(5, buf.getInt(), "index");
-        assertEquals(1000, buf.getInt(), "spawn cycle");
-        assertEquals(-64, buf.getInt(), "dx");
-        assertEquals(64, buf.getInt(), "dy");
-        assertEquals(0, buf.getInt(), "lift");
+        assertAnchor(buf, npc);
         assertEquals(2, buf.getShort(), "size x");
         assertEquals(3, buf.getShort(), "size y");
         assertEquals(0xff00ffff, buf.getInt(), "stroke");
@@ -496,19 +519,66 @@ class NativeProtocolTest {
         assertEquals(32, buf.getShort(), "stroke width in sixteenths");
 
         assertEquals(WireDrawList.SPRITE, buf.get());
-        assertEquals(WireDrawList.ANCHOR_NPC_TILE, buf.get());
-        assertEquals(6, buf.getInt());
-        assertEquals(1001, buf.getInt());
-        assertEquals(0, buf.getInt());
-        assertEquals(0, buf.getInt());
-        assertEquals(240, buf.getInt(), "lift");
+        assertAnchor(buf, npcTile);
         assertEquals(10, buf.getShort(), "atlas x");
         assertEquals(20, buf.getShort(), "atlas y");
         assertEquals(30, buf.getShort(), "width");
         assertEquals(12, buf.getShort(), "height");
         assertEquals(-15, buf.getShort(), "offset x");
         assertEquals(-9, buf.getShort(), "offset y");
+
+        assertEquals(WireDrawList.PATH, buf.get());
+        assertAnchor(buf, tile);
+        assertEquals(1, buf.get(), "closed");
+        assertEquals(0xffff0000, buf.getInt(), "stroke");
+        assertEquals(0x20ff0000, buf.getInt(), "fill");
+        assertEquals(16, buf.getShort(), "stroke width");
+        assertEquals(2, buf.getShort(), "point count");
+        assertEquals(-64, buf.getInt());
+        assertEquals(-64, buf.getInt());
+        assertEquals(64, buf.getInt());
+        assertEquals(70, buf.getInt());
+
+        assertEquals(WireDrawList.LINE, buf.get());
+        assertAnchor(buf, player);
+        assertAnchor(buf, npc);
+        assertEquals(0xff00ff00, buf.getInt(), "colour");
+        assertEquals(24, buf.getShort(), "stroke width");
+
+        assertEquals(WireDrawList.TEXT, buf.get());
+        assertAnchor(buf, tile);
+        assertEquals(0xffffff00, buf.getInt(), "colour");
+        assertEquals(WireDrawList.EFFECT_OUTLINE, buf.get());
+        assertEquals(2, buf.get(), "effect offset");
+        assertEquals(1, buf.getShort(), "glyph count");
+        assertEquals(40, buf.getShort(), "atlas x");
+        assertEquals(50, buf.getShort(), "atlas y");
+        assertEquals(7, buf.getShort(), "width");
+        assertEquals(9, buf.getShort(), "height");
+        assertEquals(-12, buf.getShort(), "x");
+        assertEquals(-8, buf.getShort(), "y");
         assertEquals(0, buf.remaining());
+    }
+
+    @Test
+    void drawListRefusesMoreThanTheDllTakes() {
+        WireDrawList.Anchor npc = new WireDrawList.Anchor(WireDrawList.ANCHOR_NPC, WireDrawList.ANY_PLANE, 5, 1000,
+                0, 0, 0);
+        List<WireDrawList.Item> items = new ArrayList<>();
+        for (int i = 0; i <= WireDrawList.MAX_ITEMS; i++) {
+            items.add(new WireDrawList.TileArea(npc, 1, 1, 0, 0, 0));
+        }
+        assertThrows(IllegalArgumentException.class, () -> NativeProtocol.drawList(new WireDrawList(items)));
+
+        List<WireDrawList.Offset> offsets = new ArrayList<>();
+        for (int i = 0; i < 256; i++) {
+            offsets.add(new WireDrawList.Offset(i, 0));
+        }
+        List<WireDrawList.Item> paths = new ArrayList<>();
+        for (int i = 0; i <= WireDrawList.MAX_POINTS / 256; i++) {
+            paths.add(new WireDrawList.Path(npc, false, 0, 0, 0, offsets));
+        }
+        assertThrows(IllegalArgumentException.class, () -> NativeProtocol.drawList(new WireDrawList(paths)));
     }
 
     @Test

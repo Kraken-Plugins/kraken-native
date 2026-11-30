@@ -4,6 +4,7 @@ import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.actor.Player;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.client.ui.devtools.view.ToolView;
 import com.kraken.client.ui.overlay.OverlayContext;
 import lombok.Getter;
@@ -17,8 +18,14 @@ import javax.swing.*;
 
 /**
  * One tool in the dev tools sidebar. A tool reads the game into an immutable snapshot on the API poll thread
- * ({@link #read}), then shows it over the game ({@link #paintOverlay}), in a popout window ({@link #createView}), or
- * both. It only reads while one of those is showing, so tools that are off cost nothing.
+ * ({@link #read}), then shows it over the game, in a popout window ({@link #createView}), or both. It only reads
+ * while one of those is showing, so tools that are off cost nothing.
+ *
+ * <p>Over the game a tool has two ways to draw. What belongs to a place in the scene (a tile's outline, a label on an
+ * NPC) it returns as draw list items ({@link #sceneItems}): the native hook places them in every frame of the game,
+ * so they stay on what they mark while the camera moves. What belongs to the screen (an info panel, an interface
+ * component's outline) it paints itself ({@link #paintOverlay}), with the plugins' overlays, and says so
+ * ({@link #paintsScreen}).
  *
  * <p>To add a tool: subclass this, return {@link Support#READY} for the surfaces it has, and list it in
  * {@code DevToolCatalog}.
@@ -134,7 +141,27 @@ public abstract class DevTool<S> {
      */
     protected abstract S read(GameSession session);
 
-    /** EDT: draws the latest snapshot over the game. */
+    /**
+     * Poll thread: what a snapshot draws on the scene, each item tied to a tile, an NPC or a player.
+     *
+     * @param snapshot the snapshot {@link #read} returned
+     * @return the items; empty for a tool that draws nothing on the scene
+     */
+    protected List<DrawItem> sceneItems(S snapshot) {
+        return List.of();
+    }
+
+    /**
+     * Whether {@link #paintOverlay} draws anything, which has the dev tools' overlay drawn while the tool's overlay
+     * is on.
+     *
+     * @return true for a tool that paints on the screen itself
+     */
+    public boolean paintsScreen() {
+        return false;
+    }
+
+    /** Client thread: draws what the latest snapshot shows on the screen itself, in the client's canvas pixels. */
     protected void paintOverlay(S snapshot, OverlayContext overlay) {
     }
 
@@ -206,6 +233,16 @@ public abstract class DevTool<S> {
                 v.update(snapshot);
             }
         };
+    }
+
+    /**
+     * Poll thread: what the latest snapshot draws on the scene while the tool's overlay is on.
+     *
+     * @return the items; empty while the overlay is off or nothing was read
+     */
+    final List<DrawItem> sceneItems() {
+        S snapshot = latest;
+        return snapshot == null || !overlayOn ? List.of() : sceneItems(snapshot);
     }
 
     final void paint(OverlayContext overlay) {

@@ -25,15 +25,6 @@ public final class ComponentWrites {
     private ComponentHook hook;
 
     /**
-     * Whether writes reach the game now: a hook that writes components is connected.
-     *
-     * @return true while writes are sent
-     */
-    public synchronized boolean isAvailable() {
-        return hook != null;
-    }
-
-    /**
      * Takes the connection to a hook that writes components, or drops it, dropping what is waiting with it.
      *
      * @param hook the connection, or null while there is none

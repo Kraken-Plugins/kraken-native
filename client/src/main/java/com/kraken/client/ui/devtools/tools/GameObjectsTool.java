@@ -4,6 +4,7 @@ import com.kraken.api.Client;
 import com.kraken.api.GameSession;
 import com.kraken.api.Point;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.scene.DecorativeObject;
 import com.kraken.api.scene.GameObject;
 import com.kraken.api.scene.GroundObject;
@@ -16,7 +17,6 @@ import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignC;
 
 import java.awt.*;
@@ -84,8 +84,7 @@ final class GameObjectsTool extends DevTool<Listing<GameObjectsTool.Row>> {
             return null;
         }
         List<TileObject> objects = Scenery.objectsAround(client, RADIUS);
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         List<Row> rows = new ArrayList<>(objects.size());
         for (TileObject object : objects) {
             Tile tile = object.getTile();
@@ -98,7 +97,7 @@ final class GameObjectsTool extends DevTool<Listing<GameObjectsTool.Row>> {
                     at.getPlane(), NpcsTool.distance(here, at), Scenery.ops(client, object.getId()),
                     "0x" + Long.toHexString(object.getHash()), Scenery.local(object), size(object)));
             if (marks != null) {
-                mark(marks, projector, object, name);
+                mark(marks, object, name);
             }
         }
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
@@ -114,7 +113,7 @@ final class GameObjectsTool extends DevTool<Listing<GameObjectsTool.Row>> {
         return object instanceof GameObject game ? game.sizeX() + " x " + game.sizeY() : "";
     }
 
-    private void mark(Marks.Builder marks, Projector projector, TileObject object, String name) {
+    private void mark(Marks.Builder marks, TileObject object, String name) {
         Color color = switch (object) {
             case GameObject game -> objects.isOn() ? OBJECT : null;
             case GroundObject floor -> ground.isOn() ? GROUND : null;
@@ -126,9 +125,8 @@ final class GameObjectsTool extends DevTool<Listing<GameObjectsTool.Row>> {
         }
         Tile tile = object.getTile();
         Point scene = tile.getSceneLocation();
-        marks.outline(projector.tile(tile.getPlane(), scene.getX(), scene.getY()), color, null);
-        marks.label(label(name, object.getId()),
-                projector.tileCenter(tile.getPlane(), scene.getX(), scene.getY(), 0), color);
+        marks.outline(tile.getPlane(), scene.getX(), scene.getY(), color, null);
+        marks.label(label(name, object.getId()), marks.tile(tile.getPlane(), scene.getX(), scene.getY()), color);
     }
 
     private String label(String name, int id) {
@@ -140,8 +138,8 @@ final class GameObjectsTool extends DevTool<Listing<GameObjectsTool.Row>> {
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

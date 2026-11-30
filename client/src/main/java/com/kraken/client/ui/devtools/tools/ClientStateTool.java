@@ -81,6 +81,11 @@ final class ClientStateTool extends DevTool<ClientStateTool.Snapshot> {
     }
 
     @Override
+    public boolean paintsScreen() {
+        return true;
+    }
+
+    @Override
     protected void paintOverlay(Snapshot snapshot, OverlayContext overlay) {
         overlay.infoPanel("Client state", facts(snapshot, true));
     }

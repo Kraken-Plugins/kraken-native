@@ -86,7 +86,7 @@ class WidgetInspectorViewTest {
     }
 
     private static WidgetInspectorTool.Snapshot snapshot(WidgetForest forest) {
-        return new WidgetInspectorTool.Snapshot(forest, null, Marks.NONE, false);
+        return new WidgetInspectorTool.Snapshot(forest, null, ScreenMarks.NONE, false);
     }
 
     /**

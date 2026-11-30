@@ -3,18 +3,25 @@ package com.kraken.client.ui.devtools;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.kraken.api.GameSession;
+import com.kraken.api.draw.DrawItem;
+import com.kraken.api.draw.DrawLayer;
 import com.kraken.client.GameView;
 import com.kraken.client.ProcessAttacher;
 import com.kraken.client.ui.devtools.DevTool.Support;
 import com.kraken.client.ui.devtools.tools.DevToolCatalog;
 import com.kraken.client.ui.devtools.view.ToolWindow;
-import com.kraken.client.ui.overlay.GameOverlay;
+import com.kraken.client.ui.overlay.Overlay;
 import com.kraken.client.ui.overlay.OverlayContext;
-import com.kraken.client.ui.overlay.OverlayPainter;
+import com.kraken.client.ui.overlay.OverlayLayer;
+import com.kraken.client.ui.overlay.OverlayManager;
 import lombok.Getter;
 import lombok.extern.java.Log;
 
 import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,13 +36,18 @@ import javax.swing.*;
  * Runs the dev tools: which overlays are on and which windows are open (remembered between sessions), reading each
  * showing tool once per API poll, and drawing them over the game or into their windows. State changes happen on the
  * EDT; reads happen on the API poll thread.
+ *
+ * <p>What the tools draw on the scene goes to a draw list layer after each poll, so the native hook places it in
+ * every frame of the game. What they paint on the screen itself is an {@link Overlay} drawn with the plugins', added
+ * only while a tool that paints the screen has its overlay on.
  */
 @Log(topic = "kraken")
 @Singleton
 public final class DevToolManager {
     private final ProcessAttacher attacher;
-    private final GameOverlay overlay;
+    private final OverlayManager overlays;
     private final GameView view;
+    private final Overlay screenOverlay = new ScreenOverlay();
     @Getter
     private final List<DevTool<?>> tools = DevToolCatalog.create();
     @Getter
@@ -44,10 +56,42 @@ public final class DevToolManager {
     private final Map<DevTool<?>, ToolWindow> windows = new HashMap<>();
     private final Set<DevTool<?>> failing = ConcurrentHashMap.newKeySet();
 
+    /**
+     * The draw list layer of the attached game, and the game it belongs to. Poll thread only.
+     */
+    private DrawLayer drawLayer;
+    private GameSession layerSession;
+
+    /**
+     * What the tools paint on the screen itself: placed at the canvas's top-left corner rather than at an anchor, so
+     * it draws over the whole canvas, above the plugins' overlays. It marks the screen, not the scene, so it isn't
+     * one of the overlays the game waits for.
+     */
+    private final class ScreenOverlay extends Overlay {
+
+        ScreenOverlay() {
+            setPreferredLocation(new Point(0, 0));
+            setLayer(OverlayLayer.ALWAYS_ON_TOP);
+            setMovable(false);
+        }
+
+        @Override
+        public Dimension render(Graphics2D graphics) {
+            Rectangle canvas = graphics.getClipBounds();
+            paintOverlays(new OverlayContext(graphics, canvas.width, canvas.height));
+            return null;
+        }
+
+        @Override
+        public String getName() {
+            return "DevTools";
+        }
+    }
+
     @Inject
-    DevToolManager(ProcessAttacher attacher, GameOverlay overlay, GameView view) {
+    DevToolManager(ProcessAttacher attacher, OverlayManager overlays, GameView view) {
         this.attacher = attacher;
-        this.overlay = overlay;
+        this.overlays = overlays;
         this.view = view;
         for (DevTool<?> tool : tools) {
             tool.setHost(host(tool));
@@ -56,17 +100,6 @@ public final class DevToolManager {
                 option.setOn(prefs.getBoolean(optionKey(tool, option), option.isDefaultValue()));
             }
         }
-        overlay.addPainter(new OverlayPainter() {
-            @Override
-            public boolean isActive() {
-                return attacher.isAttached() && tools.stream().anyMatch(t -> t.isOverlayOn() && t.overlaySupport() == Support.READY);
-            }
-
-            @Override
-            public void paint(OverlayContext context) {
-                paintOverlays(context);
-            }
-        });
         attacher.addPollListener(this::poll);
         attacher.addStateListener(this::attachStateChanged);
     }
@@ -111,7 +144,6 @@ public final class DevToolManager {
     public void setOption(DevTool<?> tool, ToolOption option, boolean on) {
         option.setOn(on);
         prefs.putBoolean(optionKey(tool, option), on);
-        overlay.refresh();
         listeners.forEach(Runnable::run);
     }
 
@@ -129,13 +161,27 @@ public final class DevToolManager {
 
     private void changed(DevTool<?> tool) {
         updateLifecycle(tool);
-        overlay.refresh();
+        showScreenOverlay();
         listeners.forEach(Runnable::run);
     }
 
     private void attachStateChanged() {
         tools.forEach(this::updateLifecycle);
-        overlay.refresh();
+        showScreenOverlay();
+    }
+
+    /**
+     * Adds the screen overlay while the API is attached and a tool that paints the screen has its overlay on, and
+     * removes it otherwise, so the overlay renderer draws nothing for the dev tools while they show nothing. EDT.
+     */
+    private void showScreenOverlay() {
+        boolean wanted = attacher.isAttached() && tools.stream().anyMatch(
+                t -> t.isOverlayOn() && t.overlaySupport() == Support.READY && t.paintsScreen());
+        if (wanted) {
+            overlays.add(screenOverlay);
+        } else {
+            overlays.remove(screenOverlay);
+        }
     }
 
     /** Starts a tool when it begins showing with the API attached, and stops it otherwise. */
@@ -148,10 +194,13 @@ public final class DevToolManager {
         }
     }
 
-    /** Poll thread: refreshes every showing tool, then hands the results to the EDT in one go. */
+    /**
+     * Poll thread: refreshes every showing tool, hands the results to the EDT in one go, and sends what the tools
+     * draw on the scene on its way.
+     */
     private void poll(GameSession session) {
         List<Runnable> updates = new ArrayList<>();
-        boolean overlays = false;
+        List<DrawItem> items = new ArrayList<>();
         for (DevTool<?> tool : tools) {
             if (!tool.isActive()) {
                 continue;
@@ -167,16 +216,32 @@ public final class DevToolManager {
                     log.log(Level.WARNING, "Dev tool '" + tool.getName() + "' failed to read the game", e);
                 }
             }
-            overlays |= tool.isOverlayOn();
+            try {
+                items.addAll(tool.sceneItems());
+            } catch (RuntimeException e) {
+                if (failing.add(tool)) {
+                    log.log(Level.WARNING, "Dev tool '" + tool.getName() + "' failed to mark the scene", e);
+                }
+            }
         }
         if (!updates.isEmpty()) {
             SwingUtilities.invokeLater(() -> updates.forEach(Runnable::run));
         }
-        if (overlays) {
-            overlay.refresh();
+        if (layerSession != session) {
+            if (drawLayer != null) {
+                drawLayer.close();
+            }
+            drawLayer = session.client().getDrawList().createLayer();
+            layerSession = session;
         }
+        drawLayer.set(items);
     }
 
+    /**
+     * Paints what the tools with their overlay on draw on the screen itself. Client thread.
+     *
+     * @param context the frame, in canvas pixels
+     */
     private void paintOverlays(OverlayContext context) {
         for (DevTool<?> tool : tools) {
             if (tool.isOverlayOn() && tool.overlaySupport() == Support.READY) {

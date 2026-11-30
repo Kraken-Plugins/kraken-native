@@ -29,9 +29,8 @@ import java.util.logging.Logger;
  * The hook remembers what it hid, and shows exactly that again once no rules hide it, when rules are closed, or when
  * the Kraken client disconnects; what something else hid is left alone.
  *
- * <p>Rules reach the client while its native hook is connected ({@link #isAvailable()}). They are remembered
- * regardless, sent whole whenever the hook (re)connects, and sent again at the end of each pass of the client thread
- * in which they changed ({@link #flush}). A decision about an actor is dropped once the actor is gone.
+ * <p>Rules are remembered, sent whole whenever the hook (re)connects, and sent again at the end of each pass of the
+ * client thread in which they changed ({@link #flush}). A decision about an actor is dropped once the actor is gone.
  *
  * <p>Thread-safe.
  */
@@ -88,19 +87,10 @@ public final class EntityVisibility {
     }
 
     /**
-     * Whether rules reach the client now: the hook is connected and can hide entities.
-     *
-     * @return true while rules take effect
-     */
-    public synchronized boolean isAvailable() {
-        return hook != null && mapped;
-    }
-
-    /**
      * Whether this build's mapping has what the hook needs to hide actors: their hidden and 2D flags. Without it
-     * nothing is sent, hook or not.
+     * nothing is sent.
      *
-     * @return true if rules can work once the hook connects
+     * @return true if rules can work
      */
     public boolean isSupported() {
         return mapped;

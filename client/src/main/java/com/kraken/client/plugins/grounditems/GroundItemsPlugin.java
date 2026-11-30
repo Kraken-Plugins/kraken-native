@@ -7,6 +7,7 @@ import com.kraken.api.GameState;
 import com.kraken.api.coords.WorldPoint;
 import com.kraken.api.definition.ItemComposition;
 import com.kraken.api.eventbus.Subscribe;
+import com.kraken.api.events.ClientTick;
 import com.kraken.api.events.FocusChanged;
 import com.kraken.api.events.GameStateChanged;
 import com.kraken.api.events.ItemDespawned;
@@ -21,7 +22,8 @@ import com.kraken.client.input.KeyManager;
 import com.kraken.client.plugins.Plugin;
 import com.kraken.client.plugins.PluginDescriptor;
 import com.kraken.client.plugins.config.ConfigManager;
-import com.kraken.client.ui.overlay.OverlayManager;
+import com.kraken.client.ui.overlay.WorldLayer;
+import com.kraken.client.ui.overlay.WorldOverlays;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
@@ -44,7 +46,9 @@ import java.util.Map;
  * <p>Values are high alchemy values. The only Grand Exchange prices known, needing no lookup, are those of coins (1)
  * and platinum tokens (1,000); every other item's reads as 0, so the Grand Exchange modes see no value for it.
  *
- * <p>State lives on the client thread: the item spawn events, the hotkey and the overlay all run there.
+ * <p>State lives on the client thread: the item spawn events, the hotkey and the drawing all run there. Every
+ * client tick what the items call for ({@link GroundItemsDrawing}) goes to a {@link WorldLayer}, which has it drawn
+ * in the game's frames, each line on its tile.
  * {@code startUp}, {@code shutDown} and {@code onConfigChanged} run on the EDT, so they swap {@link #rules} whole and
  * hand item work to the client thread. Started mid-session, the plugin reads the items already on the ground.
  *
@@ -83,10 +87,7 @@ public class GroundItemsPlugin extends Plugin {
     private ConfigManager configManager;
 
     @Inject
-    private OverlayManager overlayManager;
-
-    @Inject
-    private GroundItemsOverlay overlay;
+    private WorldOverlays worldOverlays;
 
     @Inject
     private KeyManager keyManager;
@@ -125,6 +126,16 @@ public class GroundItemsPlugin extends Plugin {
     @Getter(AccessLevel.PACKAGE)
     private final Map<WorldPoint, Color> lootbeams = new HashMap<>();
 
+    /**
+     * The lines and tiles drawn on the scene, held from {@code startUp} to {@code shutDown}.
+     */
+    private volatile WorldLayer worldLayer;
+
+    /**
+     * Works out the lines and tiles. Client thread only.
+     */
+    private GroundItemsDrawing drawing;
+
     @Provides
     GroundItemsConfig provideConfig(ConfigManager configManager) {
         return configManager.getConfig(GroundItemsConfig.class);
@@ -133,14 +144,19 @@ public class GroundItemsPlugin extends Plugin {
     @Override
     protected void startUp() {
         rules = new GroundItemRules(config, this::getItemColor);
-        overlayManager.add(overlay);
+        drawing = new GroundItemsDrawing(client, this, config);
+        worldLayer = worldOverlays.createLayer();
         keyManager.registerHotkeyListener(hotkeyListener);
         clientThread.invoke(this::rebuild);
     }
 
     @Override
     protected void shutDown() {
-        overlayManager.remove(overlay);
+        WorldLayer layer = worldLayer;
+        worldLayer = null;
+        if (layer != null) {
+            layer.close();
+        }
         keyManager.unregisterHotkeyListener(hotkeyListener);
         clientThread.invoke(() -> {
             collectedGroundItems.clear();
@@ -168,6 +184,17 @@ public class GroundItemsPlugin extends Plugin {
             collectedGroundItems.clear();
             lootbeams.clear();
         }
+    }
+
+    @Subscribe
+    public void onClientTick(ClientTick event) {
+        WorldLayer layer = worldLayer;
+        GroundItemsDrawing builder = drawing;
+        if (layer == null || builder == null) {
+            return;
+        }
+        GroundItemsDrawing.Drawn drawn = builder.build(layer.font());
+        layer.set(drawn.tiles(), drawn.texts());
     }
 
     @Subscribe

@@ -125,7 +125,7 @@ some rows say more when you hover over them.
 | **Build** | The first 16 characters of the game binary's SHA-256, which tell builds with the same version apart. Hover for all of it |
 | **PID** | The game's process ID |
 | **Size** | The game area's size in pixels |
-| **FPS** | The game's frame rate, and the cap while one applies. Needs the native hook |
+| **FPS** | The game's frame rate, and the cap while one applies |
 
 **Game**, read while the Kraken tab is open
 
@@ -142,9 +142,8 @@ some rows say more when you hover over them.
 | Row | What it shows |
 |---|---|
 | **Mapping** | `Bundled` for the mapping that comes with Kraken, or `Custom` for one from `kraken.mappings`. Hover for the folder |
-| **Native hook** | `Injecting…`, `Connected`, `Reconnecting…` after the game dropped it, or `Not loaded`, when the console says why. See [The native hook](#the-native-hook) |
+| **Native hook** | `Connected`, or `Reconnecting…` after the game dropped it. See [The native hook](#the-native-hook) |
 | **Hooks** | How many of the hooks Kraken asked for the native hook installed. Hover for its protocol version |
-| **Features** | What the native hook does besides reporting events: `calls` (highlights and menu actions), `overlay`, `frame rate`, `scripts`, `menu`, `keys`, `visibility` and `components` (widget writes) |
 
 Under the cards are links to report an issue or make a suggestion on GitHub, to the website, to these guides, and to
 the folder Kraken keeps its settings in.
@@ -222,20 +221,18 @@ Changes apply at once and are saved. **Reset** at the bottom puts every setting 
 | Setting | Default | What it does |
 |---|---|---|
 | Show FPS | Off | Draws the game's and the overlays' frame rates at the top of the game |
-| Limit FPS when unfocused | Off | Holds the game to a lower frame rate while another app has focus, to save power. Needs the native hook |
+| Limit FPS when unfocused | Off | Holds the game to a lower frame rate while another app has focus, to save power |
 | Unfocused frame rate | 20 fps | The frame rate to hold the game to while unfocused |
 
 **Overlays**
 
 | Setting | Default | What it does |
 |---|---|---|
-| Keep in step with the game | On | Draws each overlay frame from the same moment as the game frame it's shown with, so outlines and labels stay on what they mark while the camera or the player moves. The game waits for each overlay frame (up to 10 ms), so overlays that are slow to draw cost game frame rate. Needs the native hook |
-| Frame rate | 240 fps | The most times a second plugin overlays are redrawn while they aren't kept in step with the game. With the native hook they're redrawn with every frame the game draws, up to this; set it below the game's frame rate and they lag behind the scene. Without the hook, at most 50. Each frame reads the game, so higher costs more |
+| Keep in step with the game | On | While something that follows the scene is painted on the overlay, draws each overlay frame from the same moment as the game frame it's shown with, so it stays on what it marks while the camera or the player moves. The game waits for each such frame (up to 10 ms), which costs game frame rate. Panels alone never make the game wait, and neither do the tiles, lines and labels plugins and dev tools draw on the scene: the native hook places those inside the game's own frames |
+| Frame rate | 240 fps | The most times a second plugin overlays are redrawn while they aren't kept in step with the game. They're redrawn with every frame the game draws, up to this; set it below the game's frame rate and they lag behind the scene. Each frame reads the game, so higher costs more |
 | Font | Regular | The font overlay panels use: **Regular**, **Bold** or **Monospaced** |
 | Font size | 12 px | The size of overlay text |
 | Panel background | Translucent dark brown | The colour behind overlay panels |
-| Draw world overlays in the game's frame | Off | Plugins that support it (NPC Indicators) draw their tiles and names inside the game's own frames, placed in every frame from that frame's camera and positions, so they stay on what they mark while the camera, the player or an NPC moves, and the game never waits for them. Experimental. Needs the native hook |
-| Compare with the overlay | Off | Shown while the above is on. Also draws the same tiles and names the old way, on the overlay, in magenta, to compare the two |
 
 **Actions**
 
@@ -260,9 +257,8 @@ It keeps the last 5,000 lines. Kraken doesn't write a log file.
 
 Plugins draw overlays over the game: panels of text, like the FPS readout, and outlines on things in the scene.
 
-While the native hook is connected, overlays are drawn inside the game's own frame, so they're part of the game's
-picture, in recordings of the game window too. Without the hook, Kraken draws them in a transparent window laid over
-the game, which lets clicks through to the game underneath.
+Overlays are drawn inside the game's own frame, so they're part of the game's picture, in recordings of the game
+window too. While the native hook is reconnecting, or the game window is minimized, nothing is drawn.
 
 ### Moving and Resizing Overlays
 
@@ -278,15 +274,14 @@ can't be moved.
 
 With **Show FPS** on, a small panel at the top of the game shows two rates:
 
-* **Game**: the frames the game draws each second, counted by the native hook. It shows `–` without the hook.
-* **Overlays**: the overlay frames Kraken draws each second. With the native hook this matches **Game**: one frame
+* **Game**: the frames the game draws each second, counted by the native hook.
+* **Overlays**: the overlay frames Kraken draws each second. This matches **Game**: one frame
   per game frame while overlays are kept in step with the game, otherwise up to the **Frame rate** in the Overlays
   settings.
 
 ## The Native Hook
 
-The native hook, `kraken_hook.dll`, is a small library Kraken loads into the game. Without it Kraken can only read the
-game's memory from outside, about 50 times a second. With it, Kraken can:
+The native hook, `kraken_hook.dll`, is a small library Kraken loads into the game. Kraken needs it to attach. With it, Kraken can:
 
 * hear about events the moment the game raises them, instead of on its next read;
 * draw overlays inside the game's frame;
@@ -300,19 +295,19 @@ game's memory from outside, about 50 times a second. With it, Kraken can:
 * cap the game's frame rate while Kraken isn't focused, and count its frames.
 
 The hook is built from C++ as part of the client build, which needs a C++ compiler (see the
-[README](../README.md#prerequisites)). Kraken carries on without it if it can't be loaded: events arrive a little
-later, overlays move to the window over the game, and the rest of the list above isn't available.
+[README](../README.md#prerequisites)). If the hook can't be injected, Kraken doesn't attach to the game; the console
+says why, and [Troubleshooting](troubleshooting.md) lists the messages.
 
 The console says how it went. When it works you'll see:
 
 ```
-Injecting native event hook into pid <pid> (<n> slots for client 241.3)
+Injecting the native event hook into pid <pid> (<n> slots for client 241.3)
 Native event hook connected from /127.0.0.1:<port>
 Native event hook installed <n> of <n> requested hooks (...)
 ```
 
-If the game drops the connection, Kraken goes back to reading on its own until the hook reconnects, which it tries
-every second.
+If the game drops the connection, the hook reconnects on its own within a second. Menu actions and component writes
+are dropped meanwhile, and highlights, menu rules, visibility rules and drawings are sent again once it's back.
 
 ## Files Kraken Writes
 

@@ -2,9 +2,10 @@ package com.kraken.client.ui.devtools.tools;
 
 import com.kraken.api.Client;
 import com.kraken.api.GameSession;
-import com.kraken.api.Point;
 import com.kraken.api.coords.LocalPoint;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.scene.GraphicsObject;
 import com.kraken.client.ui.devtools.Category;
 import com.kraken.client.ui.devtools.DevTool;
@@ -12,7 +13,6 @@ import com.kraken.client.ui.devtools.ToolOption;
 import com.kraken.client.ui.devtools.view.MappedView;
 import com.kraken.client.ui.devtools.view.TableView;
 import com.kraken.client.ui.devtools.view.ToolView;
-import com.kraken.client.ui.overlay.OverlayContext;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignS;
 
 import java.awt.*;
@@ -71,8 +71,7 @@ final class GraphicsObjectsTool extends DevTool<Listing<GraphicsObjectsTool.Row>
     @Override
     protected Listing<Row> read(GameSession session) {
         Client client = session.client();
-        Projector projector = isOverlayOn() ? Projector.of(session) : null;
-        Marks.Builder marks = projector == null ? null : new Marks.Builder(projector);
+        Marks.Builder marks = isOverlayOn() ? Marks.Builder.of(client) : null;
         int cycle = client.getGameCycle();
         List<Row> rows = new ArrayList<>();
         for (GraphicsObject g : client.getGraphicsObjects()) {
@@ -84,32 +83,27 @@ final class GraphicsObjectsTool extends DevTool<Listing<GraphicsObjectsTool.Row>
                     tile == null ? "" : "(" + tile.getX() + ", " + tile.getY() + ", " + tile.getPlane() + ")",
                     at.getX(), at.getY(), g.getZ(), g.getStartCycle(), g.getAnimationFrame(), state));
             if (marks != null) {
-                mark(marks, projector, g);
+                mark(marks, g);
             }
         }
         return new Listing<>(rows, marks == null ? Marks.NONE : marks.build());
     }
 
-    private void mark(Marks.Builder marks, Projector projector, GraphicsObject g) {
+    private void mark(Marks.Builder marks, GraphicsObject g) {
         LocalPoint at = g.getLocation();
         if (tiles.isOn()) {
-            marks.outline(projector.tile(g.getLevel(), at.getSceneX(), at.getSceneY()), TILE, null);
+            marks.outline(g.getLevel(), at.getSceneX(), at.getSceneY(), TILE, null);
         }
-        Point point = projector.at(at.getX(), at.getY(), g.getZ());
-        if (point == null) {
-            return;
-        }
-        marks.outline(new Point[]{new Point(point.getX(), point.getY() - MARKER),
-                new Point(point.getX() + MARKER, point.getY()), new Point(point.getX(), point.getY() + MARKER),
-                new Point(point.getX() - MARKER, point.getY())}, COLOR, FILL);
+        Anchor point = marks.air(at.getX(), at.getY(), g.getZ());
+        marks.marker(point, COLOR, FILL);
         if (ids.isOn()) {
-            marks.label(String.valueOf(g.getId()), new Point(point.getX(), point.getY() - LABEL_GAP), COLOR);
+            marks.label(String.valueOf(g.getId()), point, COLOR, LABEL_GAP);
         }
     }
 
     @Override
-    protected void paintOverlay(Listing<Row> snapshot, OverlayContext overlay) {
-        snapshot.marks().paint(overlay);
+    protected List<DrawItem> sceneItems(Listing<Row> snapshot) {
+        return snapshot.marks().items();
     }
 
     @Override

@@ -137,13 +137,11 @@ class KeyManagerTest {
                 KeyRemap.transition(KeyEvent.VK_ENTER, 2),
                 KeyRemap.block(KeyEvent.VK_ESCAPE, 1),
                 KeyRemap.of(new Keybind(KeyEvent.VK_UNDEFINED, 0), KeyEvent.VK_F2))));
-        assertFalse(keys.isRemappingAvailable());
         keys.setRemapTable(table);
         keys.setRemapMode(1);
         assertEquals(List.of(), sent, "kept until a hook connects");
 
         keys.setKeyHook(hook);
-        assertTrue(keys.isRemappingAvailable());
         List<KeyHook.Mode> wire = KeyManager.wireTable(table);
         assertEquals(List.of("table " + wire, "mode 1", "report false"), sent);
         assertEquals(List.of(), wire.get(0).rules());

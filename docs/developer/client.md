@@ -30,7 +30,7 @@ Paths are under [`client/src/main/java/com/kraken/client/`](../../client/src/mai
 | [`util/`](../../client/src/main/java/com/kraken/client/util/), [`game/`](../../client/src/main/java/com/kraken/client/game/) | Helpers for plugins: wildcard and list matching, text and colour tags, quantities, whether an NPC is dying |
 | [`ui/KrakenFrame.java`](../../client/src/main/java/com/kraken/client/ui/KrakenFrame.java) | The main window: layout, window state, settings that reach the window |
 | [`ui/Sidebar.java`](../../client/src/main/java/com/kraken/client/ui/Sidebar.java), [`HomePanel.java`](../../client/src/main/java/com/kraken/client/ui/HomePanel.java), [`PluginListPanel.java`](../../client/src/main/java/com/kraken/client/ui/PluginListPanel.java), [`ConfigPanel.java`](../../client/src/main/java/com/kraken/client/ui/ConfigPanel.java), [`ConsolePanel.java`](../../client/src/main/java/com/kraken/client/ui/ConsolePanel.java), [`Theme.java`](../../client/src/main/java/com/kraken/client/ui/Theme.java) | The sidebar pages, the console, the theme |
-| [`ui/overlay/`](../../client/src/main/java/com/kraken/client/ui/overlay/) | Overlay manager, renderer, compositor, editor, and the two drawing targets |
+| [`ui/overlay/`](../../client/src/main/java/com/kraken/client/ui/overlay/) | Overlay manager, renderer, compositor, editor and the shared-memory surface |
 | [`ui/devtools/`](../../client/src/main/java/com/kraken/client/ui/devtools/) | `DevTool`, its manager, the sidebar panel, the catalog, the views |
 | [`ui/devtools/tools/`](../../client/src/main/java/com/kraken/client/ui/devtools/tools/) | The individual dev tools |
 
@@ -44,7 +44,6 @@ sequenceDiagram
     participant Main as main thread
     participant EDT as EDT
     participant Att as kraken-api-attach
-    participant Hook as kraken-hook-install
     participant Poll as kraken-api-poll
     Main->>Main: Options.parse and Guice.createInjector(KrakenModule)
     Main->>EDT: invokeAndWait Theme.install and show KrakenFrame
@@ -57,8 +56,8 @@ sequenceDiagram
     Main->>Att: ProcessAttacher.start pid
     Att->>Att: read build and mapping, GameSession.attach with retries
     Att->>Att: createChildInjector SessionModule
+    Att->>Att: NativeEventServer.connect: inject the DLL, wait for its STATUS
     Att->>EDT: load and start plugins, waits for EDT
-    Att->>Hook: NativeEventServer.install
     Att->>Att: state ATTACHED
     Att->>Poll: GameSession.start
     Main->>Main: fit loop every 250 ms with the size check
@@ -70,8 +69,9 @@ sequenceDiagram
    shows it. Creating the frame creates most launch-time components (see [Guice Injectors](#guice-injectors)).
 4. `OverlayRenderer` and `FpsOverlay` are created. Their constructors register the frame listener and set up the
    overlay state.
-5. `PluginManager` and `ProcessAttacher` are obtained, and two attach listeners are added. The first loads and starts
-   the plugins. The second installs the native hook. Both run on the attach thread, in that order.
+5. `PluginManager` and `ProcessAttacher` are obtained, and attach listeners are added: one loads and starts the
+   plugins, one registers the hook's exit flush, one starts the World Hopper. They run on the attach thread, after
+   the native hook has connected (see [Attaching the API](#attaching-the-api)).
 6. `GameLauncher.launch()` runs on the main thread. It hashes the exe with SHA-256 and shows the first 16 hex characters
    as the **Build** row. It starts the process with `ProcessBuilder` in the exe's folder. The environment is inherited,
    which is how the Jagex session variables reach the game (see [Jagex Accounts](../jagex-accounts.md)). A shutdown hook
@@ -108,8 +108,8 @@ flowchart TD
 
 | Level | Bound explicitly | Created on first use |
 |---|---|---|
-| Root, `KrakenModule` | `@Named("exe") File`, `@Named("developerMode") boolean`, `@Named("settings") Path`, the `EventBus` instance, `@Named("edt") Executor`, `KrakenConfig` (a provider), `WorldHopperConfig` (a provider), and a `ScheduledExecutorService` provider that makes the `kraken-scheduler` thread | Every `@Singleton` class of the client: `KrakenFrame`, `GameView`, `GameLauncher`, `HomePanel`, `Sidebar`, `ConsolePanel`, `DevToolsPanel`, `DevToolManager`, `PluginListPanel`, `WorldHopperPanel`, `WorldService`, `ExitHandler`, `ConfigManager`, `FrameRates`, `ProcessAttacher`, `PluginManager`, `OverlayManager`, `OverlayRenderer`, `OverlayEditor`, `GameOverlay`, `GameSurface`, `FpsOverlay` |
-| Session, `SessionModule` | `GameSession`, `Client`, `Mapping`, `@Named("pid") long`, `ClientThread` (singleton), `NativeEventServer` (singleton), `KeyManager` (singleton), `WorldHopper` (singleton) | Nothing; the session services above are bound explicitly so that every plugin shares one |
+| Root, `KrakenModule` | `@Named("exe") File`, `@Named("developerMode") boolean`, `@Named("settings") Path`, the `EventBus` instance, `@Named("edt") Executor`, `KrakenConfig` (a provider), `WorldHopperConfig` (a provider), and a `ScheduledExecutorService` provider that makes the `kraken-scheduler` thread | Every `@Singleton` class of the client: `KrakenFrame`, `GameView`, `GameLauncher`, `HomePanel`, `Sidebar`, `ConsolePanel`, `DevToolsPanel`, `DevToolManager`, `PluginListPanel`, `WorldHopperPanel`, `WorldService`, `ExitHandler`, `ConfigManager`, `FrameRates`, `ProcessAttacher`, `PluginManager`, `OverlayManager`, `OverlayRenderer`, `OverlayEditor`, `GameSurface`, `FpsOverlay` |
+| Session, `SessionModule` | `GameSession`, `Client`, `Mapping`, `@Named("pid") long`, `ClientThread` (singleton), `NativeEventServer` (singleton), `KeyManager` (singleton), `WorldHopper` (singleton), `WorldOverlays` (singleton) | Nothing; the session services above are bound explicitly so that every plugin shares one |
 | Plugin | The plugin instance itself, and the plugin's own module (its `@Provides` methods) | Its `@Inject` fields, drawn from the session injector and its dependencies' public modules |
 
 Two rules follow from this layout:
@@ -226,6 +226,7 @@ stateDiagram-v2
 | `UNSUPPORTED` | No mapping for client *version*. Run the updater for it. |
 | `FAILED`, mapping or build unreadable | Could not read the client's build or mapping. See the console. |
 | `FAILED`, out of attach tries or injector failed | Could not attach to osclient.exe. See the console. |
+| `FAILED`, the hook couldn't be injected | Could not inject the native hook. See the console. |
 
 `UNSUPPORTED` is also the state for a mapping whose sha256 doesn't match the running exe. The text is the same, and the
 console line carries the reason.
@@ -246,16 +247,19 @@ the game runs. The mapping comes from one of two places:
 loaded. `UnsupportedBuildException` is not retried, since a retry can't fix a mapping made from another binary. The
 sha256 check happens inside `GameSession.attach`, against the running exe.
 
-After a successful attach, `ProcessAttacher` creates the session injector from `SessionModule`, sets the poll and frame
-listeners on the session, and sets the `session` field. It then runs the attach listeners, sets `ATTACHED`, and starts
-the poll loop.
+After a successful attach, `ProcessAttacher` creates the session injector from `SessionModule` and calls
+`NativeEventServer.connect()` on the attach thread. The hook is required: if `connect` throws, `ProcessAttacher` logs
+`Could not inject the native hook into osclient.exe` at `SEVERE`, closes the session and sets `FAILED`, and no attach
+listener runs, so no plugin starts ([Native hook](native-hook.md#failure-handling) lists the causes). Otherwise it sets
+the poll and frame listeners on the session, sets the `session` field, runs the attach listeners, sets `ATTACHED`, and
+starts the poll loop.
 
 ### Listeners
 
 | Registration | Runs on | When | Registered by |
 |---|---|---|---|
 | `addStateListener` | EDT | Each state change | `HomePanel` (status line and build), `DevToolManager.attachStateChanged` |
-| `addAttachListener` | `kraken-api-attach`, before `ATTACHED` and before the first poll | Once | `HomePanel` (takes the `NativeEventServer`), then `KrakenClient`: plugin loading, then the hook install |
+| `addAttachListener` | `kraken-api-attach`, before `ATTACHED` and before the first poll | Once | `HomePanel` (takes the `NativeEventServer`), then `KrakenClient`: plugin loading, the hook's exit flush, the World Hopper start |
 | `addPollListener` | `kraken-api-poll` | Every 150 ms once attached | `KrakenFrame.readPlayer`, `HomePanel.readGame`, `DevToolManager.poll` |
 | `addFrameListener` | `kraken-api-poll` | Every pass of the poll loop, about every 20 ms or on a hook raise | `OverlayRenderer.frame` |
 
@@ -592,7 +596,7 @@ four cards of facts, and links. Each fact comes from where it is kept:
 | Kraken | Version, Commit, Java, Plugins, Overlay FPS | `KrakenProperties`, `Runtime.version()`, `PluginManager` (change listener), `FrameRates` |
 | Game client | Version, Build, PID, Size, FPS | `ProcessAttacher.getBuild()` and `getPid()`, `GameView`'s `gameSize`, `FrameRates` |
 | Game | State, Player, World, World type, Jagex account | `GameFacts`, read on the poll thread; the `JX_` environment variables |
-| API | Mapping, Native hook, Hooks, Features | `ProcessAttacher.getMappingSource()`, `NativeEventServer.getStatus()` and `getReport()` |
+| API | Mapping, Native hook, Hooks | `ProcessAttacher.getMappingSource()` and `NativeEventServer.getReport()` |
 
 The status dot's colour follows the attach state: accent for `ATTACHED`, warning for `ATTACHING`, error for
 `UNSUPPORTED` and `FAILED`, and muted for `WAITING`.
@@ -651,7 +655,7 @@ while a limit applies.
 
 [`FpsOverlay`](../../client/src/main/java/com/kraken/client/ui/overlay/FpsOverlay.java) is an `OverlayPanel` at the top
 centre, with priority `PRIORITY_HIGH`. It adds itself to the `OverlayManager` while `showFps` is on, and removes itself
-when it is off. It shows two lines, **Game** and **Overlays**. The game line reads `–` while the hook isn't reporting.
+when it is off. It shows two lines, **Game** and **Overlays**. The game line reads `–` while the hook isn't reporting, such as while it reconnects.
 
 ## Overlays
 
@@ -664,11 +668,10 @@ The overlay framework lets plugins draw over the game. Its base class is
 | Class | Role |
 |---|---|
 | `OverlayManager` | The list of overlays being drawn. Plugins `add` and `remove` theirs. Keeps each overlay's saved placement |
-| `OverlayRenderer` | Draws the list once per game frame (or at the overlay frame rate in the window), and hands each frame to a drawing target. It runs on the poll thread |
+| `OverlayRenderer` | Draws the list once per game frame, up to the overlay frame rate, and hands each frame to `GameSurface`. It runs on the poll thread |
 | `OverlayCompositor` | Lays out one frame into a `Graphics2D`: layers, anchors, dynamic overlays, the editing outlines |
 | `OverlayEditor` | Alt-drag moving and resizing. Runs on the EDT |
-| `GameOverlay` | A transparent, click-through window over the game area. The window target |
-| `GameSurface` | A shared-memory surface the hook draws inside the game's frame. The in-game target |
+| `GameSurface` | A shared-memory surface the hook draws inside the game's frame |
 
 ### Frame Path
 
@@ -677,11 +680,7 @@ flowchart TD
     A["Frame listener on kraken-api-poll<br/>OverlayRenderer.frame"] --> B{"GameSurface.isAvailable"}
     B -->|yes| C["drawInGame: draw changed rows<br/>GameSurface.publish"]
     C --> D["The hook draws the surface over the finished frame"]
-    B -->|no| E{"Overlays added and a frame due"}
-    E -->|yes| F["Compose into the back image<br/>OverlayCompositor.render"]
-    F --> G["Swap front and back<br/>GameOverlay.refresh"]
-    G --> H["EDT: GameOverlay paints the front image"]
-    E -->|no| I["Nothing is read or drawn"]
+    B -->|no| I["Nothing is read or drawn"]
 ```
 
 In the game, a frame is due for each frame the hook asks for (`DRAW`): `GameSurface.drawRequested` wakes the poll
@@ -689,17 +688,15 @@ loop through `GameSession.requestFrame`, so the overlay moves with the scene. Wi
 setting), the hook asks at the end of each game frame and holds the game until the frame is drawn and
 `GameSurface.finish` says so; without it, it asks as the game presents
 ([In-game drawing](in-game-drawing.md#frame-sync)).
-`FrameSchedule` caps that at `overlayFrameRate` (240 by default, at most 240), and is the whole schedule for the window,
-at most 50 a second there. The schedule steps by one interval per frame, so 30 frames a second on a 20 ms poll
+`FrameSchedule` caps that at `overlayFrameRate` (240 by default, at most 240). The schedule steps by one interval per frame, so 30 frames a second on a 20 ms poll
 averages 30 and doesn't drop to 25. A frame due after a pause starts the schedule again, so frames don't bunch up.
 
-Overlays draw in the client's canvas pixels. The graphics are scaled from canvas pixels to the target's size. The
-target's image is in device pixels, so text stays sharp on a scaled display.
+Overlays draw in the client's canvas pixels. The graphics are scaled from canvas pixels to the framebuffer's size, so
+text stays sharp on a scaled display.
 
-`OverlayRenderer` checks `GameSurface.isAvailable` on each frame. The surface is available once the hook reports the
-overlay feature and a framebuffer, the GL context is version 3 or later, and the hook has drawn the last surface it was
-given. If the hook doesn't draw a new surface within 2 seconds, the surface is refused and the window target is used
-again.
+`OverlayRenderer` checks `GameSurface.isAvailable` on each frame. The surface is available while the hook is linked,
+the game has a framebuffer with a size, and the GL context is version 3 or later. Otherwise nothing is drawn: the hook
+is reconnecting, the game is minimized, or GL is too old.
 
 ### Placement
 
@@ -722,14 +719,7 @@ styles `WS_EX_NOACTIVATE`, so a click doesn't take activation away from the fram
 over the overlays that can be moved. A drag saves with `saveOverlay` on release, and a right-click resets the overlay.
 While the user is editing, the compositor outlines the movable overlays in yellow.
 
-### The Window Target
-
-`GameOverlay` is a `JWindow` owned by the frame, so it stays above the frame and hides with it. It is laid over the game
-area with `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`, so mouse clicks pass through to the game. It is shown
-only while a painter reports that it is active. The renderer and the dev tools each add a painter. `GameOverlay` also
-keeps a `Surface` record with the game area's size and scale, which the renderer uses for the frame's device size.
-
-The in-game surface is covered in [In-Game Drawing](in-game-drawing.md).
+The surface and the hook's drawing are covered in [In-Game Drawing](in-game-drawing.md).
 
 ## Dev Tools
 
@@ -741,7 +731,7 @@ Dev tools are the sidebar's **Dev Tools** page. Each tool extends
 
 | Class | Role |
 |---|---|
-| `DevTool<S>` | One tool. `read(session)` runs on the poll thread and returns an immutable snapshot of type `S`. `paintOverlay` and `createView` run on the EDT |
+| `DevTool<S>` | One tool. `read(session)` runs on the poll thread and returns an immutable snapshot of type `S`. `sceneItems(S)` gives what the snapshot draws on the scene, as draw list items. `paintOverlay` (for what it draws on the screen itself) runs on the poll thread, and `createView` on the EDT |
 | `DevToolManager` | Owns the catalog's tools. Stores the overlay switches and options in `java.util.prefs`, runs each showing tool's `read` on the poll thread, and hands the results to the EDT |
 | `DevToolCatalog` | `create()` lists every tool in sidebar order. Add a tool here |
 | `Category` | The six sections: Actors, Client state, Scene, Map & movement, Interface, Diagnostics |
@@ -752,7 +742,7 @@ Dev tools are the sidebar's **Dev Tools** page. Each tool extends
 | `view.ToolWindow` | A `JDialog` owned by the frame, closed with Esc. It saves its bounds in the preferences under `window.<id>` |
 | `view.TableView`, `FactsView`, `LogView`, `TabbedView`, `MappedView` | Reusable views: sortable tables, label and value pairs, an append-only log with filters, tabs, and a view that wraps another |
 | `view.GamePicker` | Lets the user click something in the game. While it's on, a clear window over the game takes the mouse, and the handler hears each click and wheel turn |
-| `tools.Listing`, `tools.Marks`, `tools.Projector` | For tools with both a table and an overlay: the snapshot holds the rows and the overlay's marks, and `Projector` projects scene positions on the poll thread |
+| `tools.Listing`, `tools.Marks`, `tools.ScreenMarks` | For tools with both a table and an overlay: the snapshot holds the rows and the overlay's marks. `Marks.Builder` turns marks on the scene into draw list items tied to tiles, NPCs and players; `ScreenMarks` holds marks in client pixels, such as the widget inspector's |
 
 ### Data Flow
 
@@ -761,7 +751,9 @@ flowchart TD
     POLL["Poll listener every 150 ms<br/>DevToolManager.poll"] --> READ["DevTool.refresh<br/>read(GameSession) on kraken-api-poll"]
     READ --> LATEST["Latest snapshot<br/>volatile field"]
     READ --> UPD["EDT task: view.update(snapshot)"]
-    LATEST --> PAINT["EDT, GameOverlay painter<br/>DevTool.paint, then paintOverlay"]
+    READ --> SCENE["DevToolManager<br/>every tool's sceneItems"]
+    SCENE --> LIST["Draw list layer<br/>placed by the DLL every frame"]
+    LATEST --> PAINT["Poll thread, DevTools overlay<br/>each tool's paintOverlay"]
     UPD --> WIN["ToolWindow content<br/>TableView, FactsView and others"]
     UI["DevToolsPanel row<br/>eye or window button"] --> MGR["DevToolManager on the EDT<br/>setOverlay or setWindowOpen"]
     MGR --> PREFS["java.util.prefs<br/>overlay and option keys"]
@@ -776,11 +768,16 @@ instead, on the poll thread, and drops its subscriptions in `onStop`.
 
 A read that throws is logged once per tool, until its next successful read. Other tools keep running.
 
-The snapshot is refreshed on the 150 ms poll listener, not on the 20 ms frame listener. A dev tool's overlay therefore
-redraws about six or seven times a second. The tool's overlay repaint is requested after each refresh.
+The snapshot is refreshed on the 150 ms poll listener, not on the 20 ms frame listener, so a tool learns of a new
+NPC or object about six or seven times a second. What a tool marks on the scene doesn't wait for the next read to
+move, though: its marks are draw list items tied to tiles and actors, and the DLL places them in every frame of the
+game ([in-game drawing](in-game-drawing.md#dev-tool-overlays)). Info panels and the widget inspector's outlines are
+painted by an `Overlay` that `DevToolManager` adds to the `OverlayManager` (named `DevTools`, placed at the canvas's
+top-left corner with a preferred location, `OverlayLayer.ALWAYS_ON_TOP`, not movable) while the API is attached and a
+screen painting tool has its overlay on. It isn't `OverlayPosition.DYNAMIC`, so it never turns frame sync on. It goes through `OverlayRenderer` and `GameSurface` like the plugins' overlays, so
+`paintOverlay` runs on the poll thread, in the client's canvas pixels.
 
-The overlay switch and the window are independent. Overlays are drawn only in the `GameOverlay` window, even when the
-plugins draw in the game (see [Overlays](#overlays)). A tool's options and overlay switch are stored in
+The overlay switch and the window are independent. A tool's options and overlay switch are stored in
 `HKEY_CURRENT_USER\Software\JavaSoft\Prefs\com\kraken\client\ui\devtools` on Windows. The window bounds go to the same
 node. Open windows are not restored at launch.
 
@@ -804,8 +801,11 @@ The widget inspector is the largest tool. It has these parts:
 2. Override `overlaySupport()` and `windowSupport()` to return `Support.READY` for each surface the tool has.
 3. Implement `read(GameSession)`. Return an immutable snapshot, or null when there is nothing to show. Read the game
    through `session.client()`.
-4. For an overlay, override `paintOverlay(S, OverlayContext)`. For a window, override `createView()` to return a
-   `ToolView<S>`, which the manager calls each time the window opens.
+4. For an overlay on the scene, build `Marks` in `read` with `Marks.Builder.of(client)` (tiles, footprints,
+   edges, lines and labels tied to tiles and actors), keep them in the snapshot, and return their items from
+   `sceneItems(S)`. For an overlay on the screen itself, such as an info panel, override
+   `paintOverlay(S, OverlayContext)` and return true from `paintsScreen()`. For a window, override `createView()` to
+   return a `ToolView<S>`, which the manager calls each time the window opens.
 5. Declare options with `option(key, label, default)` in the constructor.
 6. Add the tool to `DevToolCatalog.create()`, in the order it should appear within its category.
 
@@ -856,16 +856,15 @@ task, before `System.exit`.
 | Thread | Created by | Runs |
 |---|---|---|
 | `main` | The JVM | `KrakenClient.launch`, then `GameLauncher.launch`: the window wait, the embed, and the fit and size-check loop every 250 ms |
-| `AWT-EventQueue-0` (EDT) | Swing | Every Swing component and `Timer`, `startUp` and `shutDown` through `@Named("edt")`, state listeners, `ConfigChanged` handling in pages, overlay painting in `GameOverlay`, dev tool views, the console's appends |
-| `kraken-api-attach` | `ProcessAttacher.start` | Reading the build and mapping, `GameSession.attach` with retries, the session injector, the attach listeners (plugin loading and start, which waits for the EDT, and the hook install) |
+| `AWT-EventQueue-0` (EDT) | Swing | Every Swing component and `Timer`, `startUp` and `shutDown` through `@Named("edt")`, state listeners, `ConfigChanged` handling in pages, dev tool views, the console's appends |
+| `kraken-api-attach` | `ProcessAttacher.start` | Reading the build and mapping, `GameSession.attach` with retries, the session injector, `NativeEventServer.connect` (extracts and injects the DLL, then waits up to 15 seconds for its STATUS), and the attach listeners (plugin loading and start, which waits for the EDT) |
 | `kraken-api-poll` | `GameSession.start` | The client thread. Game events, `ClientThread` tasks, `invokeAtTickEnd` tasks, the frame listener (overlay frames), and the 150 ms poll listeners (`KrakenFrame.readPlayer`, `DevToolManager.poll`) |
-| `kraken-hook-install` | `NativeEventServer.install` | Extracts the DLL, binds `127.0.0.1:42069`, starts the server thread, injects the DLL with `CallbackInjector` |
-| `kraken-hook-server` | `NativeEventServer.inject` | The accept loop and the reader for each DLL connection. Sends the handshake, parses each message, queues raises to the poll thread, reports frame rates and surface events |
+| `kraken-hook-server` | `NativeEventServer.connect` | The accept loop and the reader for each DLL connection. Sends the handshake, parses each message, queues raises to the poll thread, reports frame rates and surface events |
 | `kraken-scheduler` | `KrakenModule` (one daemon thread) | Delayed settings saves, and background work from plugins that use the injected `ScheduledExecutorService` |
 | `osclient-output` | `GameLauncher` | Copies the game's output into the `osclient` logger |
 | `kraken-exit-watchdog` | `ExitHandler.exit` | Sleeps 15 seconds, then exits the JVM |
 | `kraken-shutdown` | `ExitHandler.exit` | Stops the plugins, runs the exit tasks, flushes the settings, exits the JVM |
-| `kraken-hook-flush` | `NativeEventServer.inject` (a shutdown hook) | The last-calls flush, for exits that skip `ExitHandler` |
+| `kraken-hook-flush` | `NativeEventServer.connect` (a shutdown hook) | The last-calls flush, for exits that skip `ExitHandler` |
 | JDK process reaper | The JDK | Completes `Process.onExit()`, so the `ExitHandler.exit` callback runs on it |
 
 Writes to the hook connection come from several threads: the server thread (the handshake and the status replies), the
@@ -876,9 +875,8 @@ flowchart TD
     MAIN["main<br/>GameLauncher loop"] -->|"start"| ATT["kraken-api-attach"]
     MAIN -->|"ProcessBuilder"| OUT["osclient-output"]
     ATT -->|"invokeLater and wait"| EDT["AWT-EventQueue-0"]
-    ATT -->|"install"| INST["kraken-hook-install"]
-    INST -->|"start"| SRV["kraken-hook-server"]
-    INST -->|"CreateRemoteThread LoadLibraryA"| DLL["DLL init thread inside osclient"]
+    ATT -->|"connect: start"| SRV["kraken-hook-server"]
+    ATT -->|"connect: CreateRemoteThread LoadLibraryA"| DLL["DLL init thread inside osclient"]
     DLL -->|"connects to 127.0.0.1:42069"| SRV
     ATT -->|"GameSession.start"| POLL["kraken-api-poll"]
     SRV -->|"onNative queued"| POLL
@@ -923,8 +921,8 @@ The test directory mirrors the main packages. These are the patterns to reuse:
   (`LogViewTest`, `TabbedViewTest`, `WidgetDetailPanelTest`, `WidgetInspectorViewTest`) build their panels the same way.
 
 Nothing in the client tests these areas: `ProcessAttacher`, `GameView`, `GameLauncher`, `CallbackInjector`,
-`NativeEventServer`'s install and socket code (only `NativeProtocol` parsing is tested), `KrakenFrame`, `Sidebar`,
-`HomePanel`, `PluginListPanel`, `ExitHandler`, `GameOverlay`, `OverlayEditor` and `DevToolManager`. Those areas are
+`NativeEventServer`'s connect and socket code (only `NativeProtocol` parsing is tested), `KrakenFrame`, `Sidebar`,
+`HomePanel`, `PluginListPanel`, `ExitHandler`, `OverlayEditor` and `DevToolManager`. Those areas are
 exercised only by running the client (see [Using the Client](../client.md)).
 
 ## Extension Points
@@ -963,7 +961,7 @@ place. A class in the root injector can't inject a session service, because the 
 | `ProcessAttacher.open` | An interrupted attach returns with no state change, so the state stays `ATTACHING` |
 | `GameLauncher.run` | The window wait has no timeout. A game that never shows a window keeps the splash up until the process exits |
 | `GameView.fit` | Runs on the EDT and on the launcher thread without a lock |
-| `DevToolManager.poll` | Runs on the 150 ms poll listener, so dev tool overlays update about six or seven times a second |
+| `DevToolManager.poll` | Runs on the 150 ms poll listener, so a dev tool notices new things about six or seven times a second; marks on an actor follow it in between only while the DLL draws the list |
 | `Overlay.getName` | Its javadoc says the name is for the log. `OverlayManager` also uses it as the key for saved placements |
 | `KrakenClient.Options.parse` | The parameter named `builtins` receives the plugins passed to `launch`, which are not built-in |
 | `FrameRates.updateLimit` | Calls the limit listeners while holding the object's lock, and one listener writes to a socket |

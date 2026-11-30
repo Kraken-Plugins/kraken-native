@@ -22,13 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * The poll loop's wake-up: a native raise starts a loop iteration at once and reads the events, instead of waiting out
- * the loop's sleep or the safety interval of a connected hook.
+ * the loop's sleep or the safety interval.
  */
 class GameSessionTest {
 
     /**
-     * The loop's wait when no raise wakes it, and its safety interval between event reads while hooked, longer than any
-     * test runs, so only a raise moves the loop and, where a test sets both, only a raise reads the game.
+     * The loop's wait when no raise wakes it, and its safety interval between event reads, longer than any test runs,
+     * so only a raise moves the loop and, where a test sets both, only a raise reads the game.
      */
     private static final long NO_TIMER_MS = 60_000;
 
@@ -86,7 +86,6 @@ class GameSessionTest {
         bus.register(GameTick.class, seen::add, 0);
 
         try (GameSession session = new GameSession(game.memory, game.map, bus, NO_TIMER_MS)) {
-            session.setHookConnected(true);
             session.start();
             assertNull(seen.poll(100, TimeUnit.MILLISECONDS), "the loop waits until a raise wakes it");
 
@@ -97,7 +96,7 @@ class GameSessionTest {
             game.setTick(124);
             session.onNative(gameTickRaise(2));
             assertInstanceOf(GameTick.class, seen.poll(5, TimeUnit.SECONDS),
-                    "the next raise reads the new tick at once, inside the hooked safety interval");
+                    "the next raise reads the new tick at once, inside the safety interval");
         }
     }
 
@@ -110,7 +109,6 @@ class GameSessionTest {
         bus.register(GameStateChanged.class, seen::add, 0);
 
         try (GameSession session = new GameSession(game.memory, game.map, bus, NO_TIMER_MS, NO_TIMER_MS)) {
-            session.setHookConnected(true);
             session.setFrameListener(() -> frames.add("frame"));
             session.start();
             session.onNative(gameTickRaise(1));
@@ -154,7 +152,6 @@ class GameSessionTest {
         bus.register(ScriptPostFired.class, seen::add, 0);
 
         try (GameSession session = new GameSession(game.memory, game.map, bus, NO_TIMER_MS, NO_TIMER_MS)) {
-            session.setHookConnected(true);
             session.start();
             session.onNative(gameTickRaise(1));
             assertInstanceOf(GameStateChanged.class, seen.poll(5, TimeUnit.SECONDS), "the first read");

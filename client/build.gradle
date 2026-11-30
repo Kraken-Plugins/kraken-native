@@ -2,6 +2,9 @@ plugins {
     id 'application'
 }
 
+// The client's tests borrow the fake game the API's tests lay out, so the API's source sets must exist first
+evaluationDependsOn(':api')
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
@@ -34,6 +37,8 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // GameFixture and FakeMemory: a fake game laid out at the bundled 241.3 offsets
+    testImplementation project(':api').sourceSets.test.output
 }
 
 tasks.withType(JavaCompile).configureEach {

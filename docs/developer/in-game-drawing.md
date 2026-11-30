@@ -3,8 +3,16 @@
 Three features run inside the game's process through the native hook. Highlights make the game outline models and
 tiles in its own 3D scene: the DLL calls the client's highlight functions on the game thread. Overlays are Kraken's
 Java2D frames, which the DLL composites into the game's OpenGL frame just before it is shown. The anchored draw list
-is tile areas and sprites tied to NPCs, which the DLL places and draws in every frame from that frame's own state. All
-three use the hook's loopback connection, described in [native-hook.md](native-hook.md) and [native-protocol.md](native-protocol.md). User-level
+is shapes, sprites and text tied to NPCs, players and world tiles, which the DLL places and draws in every frame from
+that frame's own state.
+
+They divide the work by what is drawn. Anything that belongs to a place in the game world (a marked tile, a label
+over an NPC, a dev tool's outlines) goes to the game's highlights or the draw list, through a
+[world layer](#world-layers), so it stays on what it marks while the camera moves. Anything that belongs to the
+screen (an info panel, a counter) is an overlay. The overlay path can still draw world things, but it places them from
+a read of the game made after the frame was built, so they trail a moving camera.
+
+All three use the hook's loopback connection, described in [native-hook.md](native-hook.md) and [native-protocol.md](native-protocol.md). User-level
 behaviour is in [the client guide](../client.md#overlays), [the API guide](../api.md#highlights) and
 [writing plugins](../writing-plugins.md#overlays).
 
@@ -14,7 +22,6 @@ flowchart LR
         plugin["Plugin"] --> hl["Highlights and HighlightChannel"]
         hl --> srv["NativeEventServer"]
         renderer["OverlayRenderer"] --> surface["GameSurface"]
-        renderer -->|"no surface"| window["GameOverlay window"]
         surface --> srv
     end
     subgraph DLL["kraken_hook.dll"]
@@ -48,17 +55,21 @@ flowchart LR
 | [`GameSession.java`](../../api/src/main/java/com/kraken/api/GameSession.java) | `setNativeInvoker` hands the connection to highlights and menu actions |
 | [`NativeEventServer.java`](../../client/src/main/java/com/kraken/client/callback/NativeEventServer.java) | Socket, handshake, status handling, `CALLS`, `SURFACE`, `FRAME_LIMIT` |
 | [`NativeProtocol.java`](../../client/src/main/java/com/kraken/client/callback/NativeProtocol.java) | Byte framing of the commands and the status messages |
-| [`OverlayRenderer.java`](../../client/src/main/java/com/kraken/client/ui/overlay/OverlayRenderer.java) | When frames are due (per game frame, or on the schedule), drawing into the game or the window |
+| [`OverlayRenderer.java`](../../client/src/main/java/com/kraken/client/ui/overlay/OverlayRenderer.java) | When frames are due (per game frame, up to the frame rate), drawing into the game |
 | [`OverlayCompositor.java`](../../client/src/main/java/com/kraken/client/ui/overlay/OverlayCompositor.java) | Layout of one frame in canvas pixels |
 | [`GameSurface.java`](../../client/src/main/java/com/kraken/client/ui/overlay/GameSurface.java) | The shared-memory surface and its handshake |
-| [`GameOverlay.java`](../../client/src/main/java/com/kraken/client/ui/overlay/GameOverlay.java) | The click-through window used when the game isn't drawing the overlay |
 | [`OverlayManager.java`](../../client/src/main/java/com/kraken/client/ui/overlay/OverlayManager.java) | Overlay order and saved placements |
 | [`OverlayEditor.java`](../../client/src/main/java/com/kraken/client/ui/overlay/OverlayEditor.java) | Alt-drag move, resize and reset |
 | [`FpsOverlay.java`](../../client/src/main/java/com/kraken/client/ui/overlay/FpsOverlay.java) | The Game and Overlays frame rate rows |
 | [`FrameRates.java`](../../client/src/main/java/com/kraken/client/FrameRates.java) | The game's and the overlays' rates, and the unfocused cap |
-| [`DevToolManager.java`](../../client/src/main/java/com/kraken/client/ui/devtools/DevToolManager.java) | Registers the dev tool painter on the window |
+| [`DevToolManager.java`](../../client/src/main/java/com/kraken/client/ui/devtools/DevToolManager.java) | Adds the `DevTools` overlay that paints the screen marks of the dev tools |
 | [`DrawList.java`](../../api/src/main/java/com/kraken/api/draw/DrawList.java) | The draw list: layers, atlas placement, sending on change and on reconnect |
-| [`WorldLabels.java`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldLabels.java) | Label images for the draw list, in the overlay's text style |
+| [`Anchor.java`](../../api/src/main/java/com/kraken/api/draw/Anchor.java), [`DrawItem.java`](../../api/src/main/java/com/kraken/api/draw/DrawItem.java) | What an item is tied to (an NPC, a player, a world tile) and the items: tile area, path, line, sprite, text |
+| [`DrawFont.java`](../../api/src/main/java/com/kraken/api/draw/DrawFont.java) | A text's font: one white image per character, drawn once at the game's pixel scale |
+| [`WorldOverlays.java`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldOverlays.java) | The session service plugins take world layers from |
+| [`WorldLayer.java`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldLayer.java) | One plugin's drawing on the scene: tiles to the game's highlights, items to the draw list |
+| [`TileHighlighter.java`](../../client/src/main/java/com/kraken/client/ui/overlay/TileHighlighter.java) | Tile marks as the game's tile highlight channels, one per style |
+| [`Marks.java`](../../client/src/main/java/com/kraken/client/ui/devtools/tools/Marks.java) | The dev tools' marks on the scene, as draw list items |
 | [`drawlist.cpp`](../../client/src/main/native/kraken_hook/src/drawlist.cpp) | The items and the atlas the commands send, resolving them at endFrame into a batch per frame |
 | [`batch.cpp`](../../client/src/main/native/kraken_hook/src/overlay/batch.cpp) | Draws a frame's batch at the present: program, vertex buffer, atlas texture |
 | [`protocol.h`](../../client/src/main/native/kraken_hook/src/protocol.h) | Every constant the two sides share |
@@ -183,13 +194,13 @@ the channel maximum (default 31), the category ids and the config layout. Its pu
 |---|---|
 | `channel(category)` | The highest free channel. Starts at `channelMax` and counts down, so low channels stay free for callers that want precedence. Throws `IllegalStateException` when every channel is taken |
 | `channel(category, n)` | A given channel. Throws `IllegalArgumentException` out of range and `IllegalStateException` when taken |
-| `isAvailable()` | An invoker is set and the mapping has the manager, the config layout and the configure function |
 | `isSupported(category)` | The mapping has both functions of that category. All eight are present in 241.3 |
 | `setInvoker(invoker)` | Called by `GameSession.setNativeInvoker` as the connection comes up (or with null when it drops), then re-applies state |
 | `releaseAll()` | Releases every channel. No code in the client calls it (see the gaps) |
 | `heldChannels()` | The held channels, for diagnostics |
 
-`send(calls)` drops null entries, which are the calls the mapping can't build. It sends nothing while unavailable. A
+`send(calls)` drops null entries, which are the calls the mapping can't build. It sends nothing while no invoker is set or the mapping lacks the manager, the config layout or the configure
+function. A
 failed send logs `Could not send highlights to the native hook` once per connection, and `setInvoker` resets that flag.
 
 **`HighlightChannel`** is one channel a caller holds. It is `AutoCloseable`. Methods that change state lock the
@@ -318,9 +329,9 @@ The DLL drops calls still queued when the connection closes, so the wait lets th
 
 ## Overlays
 
-Plugin overlays go to one of two places, chosen each frame. While `GameSurface.isAvailable()` is true, the frame is written
-into shared memory, and the DLL draws it inside the game's frame. Otherwise the frame goes to the `GameOverlay` window
-over the game.
+Plugin overlays are written into shared memory each frame, and the DLL draws them inside the game's frame. While
+`GameSurface.isAvailable()` is false (the hook is reconnecting, the game has no framebuffer because it is minimized, or
+GL is below 3) nothing is drawn.
 
 ### Frame Pipeline
 
@@ -342,22 +353,17 @@ flowchart TD
     bands --> publish["GameSurface.publish"]
     publish -->|"true"| counted["FrameRates.overlayFrameDrawn"]
     publish -->|"false"| clearall["clear the whole image next frame"]
-    avail -->|"no"| due2{"overlays added, game area showing, frame due"}
-    due2 -->|"no"| stop2["return"]
-    due2 -->|"yes"| back["compose into the back Frame, scaled to the window"]
-    back --> swap["swap front and back, window.refresh"]
-    swap --> edt["EDT paints the front frame in GameOverlay"]
+    avail -->|"no"| stop2["return, nothing drawn"]
     publish --> finish["GameSurface.finish: FRAME_DONE if the game waits"]
     stop1 --> finish
 ```
 
-On the surface path, `draw` clears the window's last frame first, so the window hides. `drawInGame` then works at the
-framebuffer's size. It reads the framebuffer size from `GameSurface`, which the DLL reports in FRAME, and the canvas size
+`drawInGame` works at the framebuffer's size. It reads the framebuffer size from `GameSurface`, which the DLL reports in FRAME, and the canvas size
 from the client. The image is `TYPE_INT_ARGB_PRE`, so its pixels are premultiplied. The compositor draws in canvas
 pixels, so the graphics are scaled by framebuffer over canvas. Only the rows that held pixels in the last frame are
 cleared. Only the rows that hold pixels now, or that the target slot held before, are copied to the surface.
 
-**When a frame is due.** On the surface path, the overlay follows the game's frames: the DLL sends `DRAW` when it
+**When a frame is due.** The overlay follows the game's frames: the DLL sends `DRAW` when it
 wants one. The server hands each request to `GameSurface.drawRequested`, whose listener,
 `OverlayRenderer.drawRequested`, calls `GameSession.requestFrame` when any overlay is added, or whenever the game waits
 for the frame. That wakes the
@@ -370,13 +376,12 @@ There are two kinds of request:
 
 - **Frame sync** (the default, see [Frame Sync](#frame-sync)). `DRAW` comes at the end of each game frame, tagged, and
   the game waits until the overlay for it is in the surface. It is drawn whatever the frame rate setting says.
-- **Presents.** With frame sync off, or a DLL or mapping without it, `DRAW` carries the present count as the game
+- **Presents.** With frame sync off, `DRAW` carries the present count as the game
   presents, and nothing waits. The overlay is drawn from whatever state the game is in by then and shown at the next
   present, so it trails the scene by a frame or so, and the trail changes from frame to frame.
 
 `FrameSchedule.due` caps the frames nothing waits on. One interval is one second divided by `overlayFrameRate` (240 by
-default, 1 to 240 in the settings), held to `OverlayRenderer.MAX_FRAME_RATE` (240) for the game and
-`WINDOW_MAX_FRAME_RATE` (50, one a poll) for the window. A due frame moves the schedule on by one interval, so 30 fps
+default, 1 to 240 in the settings), held to `OverlayRenderer.MAX_FRAME_RATE` (240). A due frame moves the schedule on by one interval, so 30 fps
 on a 20 ms poll averages 30. Below the game's frame rate, the cap skips game frames and the overlay lags the scene in
 steps. With no overlays nothing is read or drawn, except one empty frame that clears the last one.
 
@@ -411,7 +416,10 @@ sequenceDiagram
 ```
 
 - **Turning it on.** `OverlayRenderer.draw` calls `GameSurface.setSync` on every poll: on while the surface is
-  available, overlays are added and the `syncOverlays` setting is on (it is by default). `setSync` sends `FRAME_SYNC`
+  available, an overlay that follows the scene is added (one at `OverlayPosition.DYNAMIC`,
+  `OverlayRenderer.followsScene`) and the `syncOverlays` setting is on (it is by default). Panels stay where they are
+  whatever the camera does, so panels alone never make the game wait. With the hook connected, world layers draw
+  through the draw list and add no overlay, so in the usual setup frame sync stays off. `setSync` sends `FRAME_SYNC`
   only when that changes, and only to a DLL whose STATUS has `FEATURE_FRAME_SYNC`. The DLL starts each connection with
   it off, and turns it off when the connection drops.
 - **The game thread.** While sync is on and a surface is drawn, the endFrame detour reads the frame object at
@@ -476,19 +484,6 @@ again.
 Placements the user sets are saved by `OverlayManager.saveOverlay` in the `overlays` settings group, as
 `<name>_preferredLocation` and `<name>_preferredSize`. `add` reads them back. `Overlay.getName()` defaults to the class's
 simple name, so two overlays of one class share a saved placement.
-
-### The Window Fallback
-
-[`GameOverlay`](../../client/src/main/java/com/kraken/client/ui/overlay/GameOverlay.java) is a `JWindow` owned by the
-Kraken frame and laid over the game view's bounds. Its extended style adds `WS_EX_LAYERED`, `WS_EX_TRANSPARENT` and
-`WS_EX_NOACTIVATE`, so mouse clicks fall through to the game and the window never takes focus. It is shown only while a
-painter is active. The overlay renderer's painter draws the `front` frame, and the dev tools' painters draw their own
-content on the EDT.
-
-The window path draws into two images, `front` and `back`. The renderer writes `back` on the poll thread, then swaps the
-two and calls `window.refresh()`. The EDT then paints the finished `front` frame, scaled to the window. That keeps the
-EDT from painting a half-drawn frame. `GameOverlay.Surface` gives the game area's size in UI pixels and its scale, and
-`deviceWidth` is `ceil(width * scaleX)`.
 
 ### The Overlay Surface
 
@@ -579,7 +574,7 @@ other's, and then reads. Java stores a cleared tag and reads `reading`; the DLL 
 `published`). So a slot the DLL has claimed is never one Java picks, and a slot Java is writing is never one the DLL
 uploads. Java never writes the published slot, so a claim of the published slot only needs `published` to stay put.
 
-### Adoption, Refusal and Switching
+### Adoption and Switching
 
 `GameSurface` gives the DLL a surface in three steps:
 
@@ -589,39 +584,25 @@ uploads. Java never writes the published slot, so a claim of the published slot 
    through an atomic exchange. The present thread takes it at its next present, in `adoptPendingSurface`. It unmaps the
    old view and marks the texture as needing a full upload.
 3. **`FRAME`**, `{width, height, GL version, generation drawn}`. Sent by the writer thread whenever one of those values
-   changes. The generation drawn is the surface the DLL drew in the last present, or 0.
+   changes. `GameSurface.frame` keeps the size and GL version.
 
-`GameSurface.isAvailable()` is false unless a link exists, the surface isn't refused, the framebuffer is at least one
-pixel each way, and the GL major version is 3 or more. The refusal check can also make it false. While it's true, the
-renderer draws into the game and clears the window.
+`GameSurface.isAvailable()` is true while a link exists, the framebuffer is at least one pixel each way, and the GL
+major version is 3 or more. While it's true, the renderer draws into the game.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WindowOnly
-    WindowOnly --> Requested: link set and frame size and GL 3 known
-    Requested --> Drawing: DLL reports the generation drawn
-    Requested --> Refused: not drawn within 2 s
-    Drawing --> Requested: framebuffer size changed, new generation
-    Drawing --> Refused: DLL reports generation 0 after the grace
-    Requested --> WindowOnly: hook disconnects
-    Drawing --> WindowOnly: hook disconnects
-    Refused --> WindowOnly: hook disconnects
+    [*] --> NotDrawn
+    NotDrawn --> Drawing: link set and frame size and GL 3 known
+    Drawing --> Drawing: framebuffer size changed, new generation
+    Drawing --> NotDrawn: hook disconnects
+    Drawing --> NotDrawn: framebuffer size 0 or GL below 3
+    NotDrawn --> Drawing: size and GL return
 ```
 
 The rules behind the diagram, all from `GameSurface`:
 
-- **The 2 s grace** runs from when `open` sent `SURFACE`. During it, `isAvailable` stays true, so frames go to the
-  surface and the window stays hidden, even though nothing is drawing them yet.
-- **Refusal.** After the grace, if the drawn generation still isn't the current one, `refused` is set. The log line
-  `The native hook isn't drawing overlay surface N; overlays go back to the window over the game.` is written, and
-  `SURFACE 0 ""` is sent so the DLL stops. `refused` stays set until the next `connected()`, so a refused connection
-  never retries, even after the framebuffer changes size.
-- **Falling back after adoption.** Once the DLL has drawn a generation, a later report of generation 0 (a GL fault, or a
-  context the overlay can't draw with) refuses the surface on the next check. The grace has already passed, so there is
-  no second wait.
-- **A pause.** A framebuffer size of 0 (no window, or an empty client area) makes `isAvailable` false without refusing.
-  So does a GL major version below 3. The mapping stays open. When the size returns and the DLL draws the same
-  generation, drawing continues.
+- **A pause.** A framebuffer size of 0 (no window, or an empty client area) makes `isAvailable` false. So does a GL
+  major version below 3. The mapping stays open. When the size returns, drawing continues.
 - **Disconnect.** `disconnected()` clears the link and the framebuffer size, and closes the mapping. The DLL's connection
   loop calls `stopSurface()` as the socket closes, so it stops drawing at its next present.
 
@@ -701,11 +682,21 @@ and a surface is drawn, before it drains the ring.
 
 ### Dev Tool Overlays
 
-`DevToolManager` adds its painter to `GameOverlay` and never to `OverlayRenderer`. A dev tool's `paintOverlay` runs on
-the EDT, from the latest snapshot the tool read on the poll thread. The surface only takes the renderer's frames, which
-the poll thread composes. The code doesn't state why the dev tools stay in the window. Their EDT paint path is the likely
-reason. They always draw in the window, and they can't be moved. The [dev tools guide](../dev-tools.md) describes the
-behaviour for users.
+A dev tool draws over the game in two ways, and `DevToolManager` sends each where it belongs.
+
+- **Marks on the scene** (a tile's outline, a label on an NPC, a line between two actors). The tool's `read` builds
+  them as draw list items with `Marks.Builder`, tied to tiles, NPCs and players, and returns them from
+  `DevTool.sceneItems`. After each poll, `DevToolManager` gives every showing tool's items to one draw list
+  layer, so the DLL places them in every frame: between two polls (150 ms apart) the marks still follow the camera,
+  and a mark on an actor follows the actor. A new NPC gets its mark at the next poll.
+- **Marks on the screen** (an info panel, an interface component's outline). The tool paints them in `paintOverlay` and returns true from `paintsScreen`. `DevToolManager`
+  adds one `Overlay` (named `DevTools`, placed at the canvas's top-left corner with a preferred location,
+  `OverlayLayer.ALWAYS_ON_TOP`, not movable) to the `OverlayManager` while the API is attached and a screen painting
+  tool has its overlay on. It isn't `OverlayPosition.DYNAMIC`, so it never turns frame sync on. It goes through
+  `OverlayRenderer` and `GameSurface` like a plugin's overlay, so `paintOverlay` runs on the poll thread, in canvas
+  pixels.
+
+The [dev tools guide](../dev-tools.md) describes the behaviour for users.
 
 ### Frame Rates and the Cap
 
@@ -742,7 +733,7 @@ overlays are. The compositor outlines each movable overlay. The one under the po
 one being resized in magenta.
 
 The editor learns where overlays were drawn from `frameDrawn`, which `OverlayRenderer.compose` calls after every frame. So
-moving works the same on the surface path and the window path. A drag or resize is saved with
+moving needs nothing beyond the frame. A drag or resize is saved with
 `OverlayManager.saveOverlay` when the button is released. Only panels can be resized. Dynamic overlays, such as labels
 over NPCs, can't be moved.
 
@@ -750,22 +741,25 @@ over NPCs, can't be moved.
 
 Overlays are drawn by Java, so a frame's overlay is only as current as Java's last read of the game. Frame sync makes
 the game wait for each one, and the wait costs frames. The draw list splits the work instead. Java says what to
-draw: tile areas and sprites, each tied to an NPC. In every frame, the DLL works out where they go, from the state
-that frame was recorded with, and draws them into the frame. Items stay on the scene while the camera, the player or
-the NPC moves, and the game never waits for Java. Java only sends the list again when it changes.
+draw: shapes, sprites and text, each tied to an NPC, a player or a world tile. In every frame, the DLL works out
+where they go, from the state that frame was recorded with, and draws them into the frame. Items stay on the scene
+while the camera, the player or an NPC moves, and the game never waits for Java. Java only sends the list again when
+it changes.
 
 ```mermaid
 sequenceDiagram
     participant Plugin
+    participant Layer as WorldLayer
     participant List as DrawList
     participant Reader as DLL reader thread
     participant Game as Game thread (endFrame detour)
     participant Render as Render thread (present detour)
-    Plugin->>List: layer.set(items)
+    Plugin->>Layer: set(tiles, items) each client tick
+    Layer->>List: layer.set(items)
     List->>Reader: DRAW_SPRITES (new images), then DRAW_LIST
     Reader->>Reader: copy sprites into the atlas, stage the items
     loop every frame
-        Game->>Game: take staged items, read the camera, the NPCs and the ground
+        Game->>Game: take staged items, read the camera, the actors and the ground
         Game->>Game: project, build triangles, publish the batch keyed by the frame object
         Game->>Render: original endFrame queues the frame
         Render->>Render: take the batch for the frame it presents, upload changed atlas rows, draw
@@ -781,21 +775,70 @@ when the hook connects, and `GameSession.flushWrites()` flushes it at the end of
 | Type | Role |
 |---|---|
 | `DrawLayer` | One plugin's items. `set` replaces them (setting the same items sends nothing), `clear` empties the layer, `close` removes it |
-| `Anchor` | An NPC by index and creation cycle: `npc` (its fine position, the centre of its footprint) or `npcTile` (the centre of the tile the server put it on, its south-west tile for a large NPC). `offset` shifts the point along the ground and `lift` raises it, in local units |
+| `Anchor` | What an item is tied to. `npc` and `player`: where the actor is drawn (its fine position, the centre of its footprint). `npcTile` and `playerTile`: the centre of the tile the server put it on (the south-west tile of a large NPC). `tile`: the centre of a world tile, drawn only while the player is on its plane (`onAnyPlane` drops that). `local`: a point of the scene, kept as its world tile and its place in the tile. `offset` shifts the point along the ground and `lift` raises it, in local units |
 | `DrawItem.TileArea` | A rectangle of 1 to 64 tiles centred on the anchor, its corners on the ground: an outline of a given width in canvas pixels, then a fill over it |
+| `DrawItem.Path` | A line through 2 to 256 points, each a shift from the anchor and following the ground. Open, or closed and optionally filled (convex only) |
+| `DrawItem.Line` | A straight line between two anchors, each end raised by its anchor's lift |
 | `DrawItem.Sprite` | An image placed at the projected anchor, pixel for pixel, with an offset in framebuffer pixels |
+| `DrawItem.Text` | A line of text at the projected anchor: a `DrawFont`, a colour, an effect (none, shadow, outline), which point of the baseline sits on the anchor (left, centre, right) and an offset in canvas pixels |
 
-Layers draw in the order they were taken, at most 1,024 items in all (a warning is logged once, and the rest are left
-out). Images are matched by identity. The first time one is used, `AtlasPacker` gives it a place in the atlas: shelf by
-shelf, a pixel apart, below the white corner. Its pixels go out premultiplied, before the list that uses them. Space
-isn't reused while the hook stays connected. Once the atlas is full, a warning is logged and sprites that don't fit
-are left out. A reconnect forgets every placement and sends everything again. A send that fails does the same at the
-next pass, since the hook's state is then unknown.
+An actor is named by its index and something that tells it from a later actor at that index: an NPC's creation
+cycle, or the low 32 bits of a player's address. A tile is named by its world coordinates, so its items survive a
+scene rebuild without being sent again; the DLL subtracts the frame's map base.
 
-A plugin draws text by turning it into an image.
-[`WorldLabels`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldLabels.java) draws a label the way
-`OverlayUtil.renderTextLocation` does, at framebuffer scale, and places it as `getCanvasTextLocation` would. It keeps
-the image, so the same label is the same image.
+Layers draw in the order they were taken. Every layer's shapes are drawn first, then every sprite and text over
+them. The list holds at most 8,192 items and 65,536 path points and characters between them (a warning is logged
+once, and the rest are left out). Images are matched by identity. The first time one is used, `AtlasPacker` gives it
+a place in the atlas: shelf by shelf, a pixel apart, below the white corner. Its pixels go out premultiplied, before
+the list that uses them. Space isn't reused while the hook stays connected. Once the atlas is full, a warning is
+logged and sprites and texts that don't fit are left out. A reconnect forgets every placement and sends everything
+again. A send that fails does the same at the next pass, since the hook's state is then unknown.
+
+**Text.** A [`DrawFont`](../../api/src/main/java/com/kraken/api/draw/DrawFont.java) turns each character into a small
+white image the first time the character is used, cropped to the pixels it touched. `DrawList` lays a text out
+itself, one character after another in whole framebuffer pixels, and sends the text as a row of glyph references:
+each glyph's place in the atlas and its position relative to the anchor. The DLL multiplies each glyph by the text's
+colour, and draws black copies first for a shadow or an outline. So a text that changes (a countdown, an item's
+quantity) sends no new pixels once its characters are in the atlas, and the atlas holds a font's characters, not
+every string drawn. The font's size is in canvas pixels; `DrawFont.of(font, scale)` draws the characters at the
+game's pixel scale (framebuffer pixels per canvas pixel), so text is sharp on a scaled interface, and hands out one
+object per font and scale, which is what makes the same text in the same font the same item from one pass to the
+next. Text isn't kerned.
+
+### World Layers
+
+Plugins don't use `DrawList` directly. They take a
+[`WorldLayer`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldLayer.java) from the session's
+[`WorldOverlays`](../../client/src/main/java/com/kraken/client/ui/overlay/WorldOverlays.java) and call
+`set(tiles, items)`, usually on every `ClientTick`. A layer takes two kinds of thing: `TileMark`s (one world tile
+with an outline and a fill) and draw list items. `WorldOverlays.createLayer()` takes no arguments. No setting chooses
+how things are drawn.
+
+```mermaid
+flowchart TD
+    set["layer.set(tiles, items)"] --> shown{"game logged in"}
+    shown -->|"no"| nothing["draw nothing, unlight the tiles"]
+    shown -->|"yes"| gametiles{"the mapping has tile highlights"}
+    gametiles -->|"yes"| channels["TileHighlighter: a tile highlight channel per style"]
+    channels -->|"styles with no free channel"| rest
+    gametiles -->|"no"| rest["tiles become one-tile areas, ahead of the items"]
+    rest --> drawlist["DrawLayer.set: placed by the DLL every frame"]
+```
+
+- **Tiles as game highlights.** [`TileHighlighter`](../../client/src/main/java/com/kraken/client/ui/overlay/TileHighlighter.java)
+  groups the marks by style and holds one `TILE` highlight channel per style, taken when a style is first needed and
+  released once no tile uses it. The game draws them in its scene: under the interface, behind walls
+  (`alwaysOnTop` stays off), at no cost per frame. A channel has one colour, so the fill takes the outline's colour at
+  the fill's opacity, and the width is rounded to whole pixels, at most 16. Of the 32 channels per category, a style
+  that finds none free is handed back and drawn by the draw list instead. The client drops highlights when the map
+  rebuilds; the layer draws nothing while the game isn't `LOGGED_IN`, which releases the channels, and lights the
+  tiles again once it is.
+- **Labels** use `WorldLayer.font()`: the overlay font's bold weight at the overlay font size, at the game's pixel
+  scale.
+
+The plugins that draw on the scene all work this way: NPC Indicators (tiles, names, respawn timers), Ground Markers
+and Tile Indicators (tiles as `TileMark`s, labels as text), Ground Items (lines of text stacked over a tile, tiles as
+`TileMark`s) and Object Markers (names).
 
 ### Resolving Items in the Frame
 
@@ -805,22 +848,30 @@ the present runs inside endFrame, and the batch is ready by then too.
 
 1. It takes the items the last `DRAW_LIST` staged, if the reader thread isn't holding them (a try-lock, as
    [visibility](entity-visibility.md) does).
-2. It reads the top-level world, its scene and plane, and the camera: the same reads as `Client.getCameraProjection`.
-3. For each item, it looks the NPC up by index in the world's NPC hash map (as `StructReader.hashGet` does) and checks
-   its creation cycle. It takes the anchor point (`Actor.fineX/fineZ`, or `Actor.pathX/pathZ` for the server tile),
-   adds the shift and skips a point outside the scene (`World.width/height`).
-4. A tile area's four corners take the ground height just inside the scene, as `Perspective.getCanvasTileAreaPoly`
-   does. The ground height is `ActorReader`'s: bilinear between the tile's corner heights, from the level above under
-   a bridge. Each corner is projected with `CameraProjection.project`'s arithmetic, kept in floats rather than
-   truncated, so items move smoothly. An item with a corner behind the camera is left out.
-5. It builds triangles in window pixels. The outline is a miter-joined band one pixel wider than the line on each
-   side, with each vertex's distance across it, so the shader can fade the edge. The fill goes over it, then every
-   sprite over all the tile areas.
-6. It publishes the batch, with the window size and the atlas version its sprites need, into the oldest of four slots,
-   keyed by the frame object at `[device + GlDevice.recordingFrame]`. A frame with nothing to draw publishes an empty
-   batch, so items that were cleared don't stay on screen.
+2. It reads the top-level world, its scene, plane and base tile, and the camera: the same reads as
+   `Client.getCameraProjection`.
+3. For each item, it finds the anchor's point (`anchorPoint`). An actor is looked up by index in the world's NPC or
+   player hash map (as `StructReader.hashGet` does) and checked against its creation cycle or address; its point is
+   `Actor.fineX/fineZ`, or `Actor.pathX/pathZ` for the server tile. A tile's point is its world coordinates less the
+   base, and it is skipped unless its plane is the one shown. The shift is added, and a point outside the scene
+   (`World.width/height`) is skipped. Items that share an actor look it up once.
+4. Each point of a shape takes the ground height under it, just inside the scene for a point past its edge, as
+   `Perspective.getCanvasTileAreaPoly` does. The ground height is `ActorReader`'s: bilinear between the tile's
+   corner heights, from the level above under a bridge. Each point is projected with `CameraProjection.project`'s
+   arithmetic, kept in floats rather than truncated, so items move smoothly.
+5. A tile area or a closed path with a point behind the camera is left out. An open path or a line is cut where it
+   passes behind the camera (`strokeClipped`, 50 local units in front of the eye), so a long line doesn't vanish
+   because one end is behind the viewer.
+6. It builds triangles in window pixels. A line is a miter-joined band one pixel wider than the line on each side,
+   with each vertex's distance across it, so the shader can fade the edge. A fill goes over its outline, as a fan.
+   A sprite or a glyph is two triangles whose corners all sit on the projected anchor and carry their offset from
+   it. Shapes go into the batch first, then sprites and texts.
+7. It publishes the batch, with the window size and the atlas version its sprites and glyphs need, into the oldest
+   of four slots, keyed by the frame object at `[device + GlDevice.recordingFrame]`. A frame with nothing to draw
+   publishes an empty batch, so items that were cleared don't stay on screen.
 
-Every read goes through the DLL's guarded reads; a bad pointer leaves the item out.
+Every read goes through the DLL's guarded reads; a bad pointer leaves the item out. Only the top-level world is
+searched, so an actor in a sub-world (on a boat, say) isn't found and its items draw nothing.
 
 ### Drawing at the Present
 
@@ -831,40 +882,41 @@ draws it inside the same save, draw and restore as the overlay surface, before t
 it:
 
 * **Atlas.** A 1024 × 1024 `RGBA8` texture with linear filtering. The rows sprites changed are copied out of the
-  DLL's copy under a try-lock, then uploaded. A new GL context uploads the whole atlas. A batch's sprites are drawn
-  once the texture holds the atlas version the batch needs, and only its tile areas until then.
+  DLL's copy under a try-lock, then uploaded. A new GL context uploads the whole atlas. A batch's sprites and texts
+  are drawn once the texture holds the atlas version the batch needs, and only its shapes until then.
 * **Shader.** One program (GLSL 330, 150 or 130, as the surface's). Positions are scaled from window to framebuffer
-  pixels by a uniform. A sprite's corners put its anchor on a whole pixel and add their offset, so labels draw texel
-  for pixel. The colour is `texture × vertex colour × coverage`, where the coverage fades a stroke over the pixel past
-  its half width. Untextured triangles sample the atlas's white corner.
+  pixels by a uniform. A sprite's or glyph's corners put its anchor on a whole pixel and add their offset, so labels
+  draw texel for pixel. The colour is `texture × vertex colour × coverage`, where the coverage fades a stroke over
+  the pixel past its half width. Untextured triangles sample the atlas's white corner, and a glyph's vertex colour is
+  its text's colour.
 * **State.** Its own VAO and vertex buffer, streamed with `glBufferData` each frame, and the atlas on texture unit 0.
   The saved and restored state now includes the `GL_ARRAY_BUFFER` binding.
 
-The DLL keeps the atlas when the connection drops and drops the items, so the next frame draws nothing.
+The DLL keeps the atlas when the connection drops and drops the items, so the next frame draws nothing. The batch is
+drawn over the finished frame, so draw list items cover the game's interface and are never hidden by walls; a tile
+drawn as a game highlight is inside the scene.
 
-## Failure Handling and Fallbacks
+## Failure Handling
 
 | Condition | What happens | Log |
 |---|---|---|
-| `kraken_hook.dll` not on the classpath | No hook. No highlights. Overlays go to the window | `kraken_hook.dll was not found on the classpath (build and bundle it with ./gradlew :client:buildNativeHook); events come from the timer poll alone.` (WARNING) |
-| Mapping has no `appUpdate` | No calls, so no highlights (`isAvailable` false). Plugins outline tiles in their overlays | `Native event hook: no appUpdate in mapping <version>; highlights won't show in the game.` (INFO) |
-| Mapping has no `present` | No overlay in the game. Overlays stay in the window | `Native event hook: no present in mapping <version>; overlays stay in the window over the game.` (INFO) |
-| Mapping lacks the manager, the config fields or the configure function | `Highlights` stays unavailable and sends nothing | None |
+| The DLL can't be injected, or can't set up a feature | The attach fails, so nothing draws ([native hook](native-hook.md#failure-handling) lists the messages) | `Could not inject the native hook into osclient.exe` (SEVERE) |
+| Mapping lacks the manager, the config fields or the configure function | `Highlights` sends nothing | None |
 | Hook connected, a batch has failed or skipped calls | Warning from `CALLS_DONE`. State is kept | `Native event hook: N of the calls in batch B faulted or were skipped (R ran)` (WARNING) |
 | Send fails on the socket | State kept and re-applied on reconnect | `Could not send highlights to the native hook` (WARNING, once per connection) |
-| Hook drops | Highlights stop (`invoker` null). Overlays go to the window at once. The DLL stops drawing at its next present | `Native event hook disconnected; back on the timer poll until it reconnects.` (INFO) |
-| Surface can't be created or sent | `publish` returns false. Overlays go to the window | `Could not hand the overlay to the game` (WARNING, once until a publish succeeds) |
-| The DLL doesn't draw a new surface within 2 s | Refused for the rest of the connection. Window | `The native hook isn't drawing overlay surface N; overlays go back to the window over the game.` (WARNING) |
-| GL fault in the present hook | Overlay off until the game exits. Generation 0, so the surface is refused | Same refusal line as above. The DLL logs nothing |
-| GL below 3.0 | Java never sends `SURFACE`, because the major version check fails. The window is used | None |
-| GL 3.0 or 3.1 with a shader that doesn't compile | The DLL reports generation 0, so the surface is refused after the grace | Same refusal line as above |
+| Hook drops | Highlights stop (`invoker` null) and overlays stop. The DLL stops drawing at its next present. The next connection gets every hook again, and the highlights and draw list are sent again | `Native event hook disconnected; it connects again within a second.` (INFO) |
+| Surface can't be created or sent | `publish` returns false and nothing is drawn | `Could not hand the overlay to the game` (WARNING, once until a publish succeeds) |
+| GL fault in the present hook | Overlay off until the game exits | None. The DLL logs nothing |
+| GL below 3.0 | `GameSurface.isAvailable()` is false, so nothing is drawn and Java never sends `SURFACE` | None |
+| GL 3.0 or 3.1 with a shader that doesn't compile | The DLL can't draw the overlay for that GL context | None |
 | Overlay frame throws | Logged, and the next frame is tried | `Drawing the overlays failed` (WARNING, once until a frame succeeds) |
 | One overlay throws | That overlay is skipped, the others draw | `Overlay <name> failed to draw` (WARNING, once until it draws again) |
-| Window painter throws | That painter is skipped for the frame | `Overlay painter failed` (WARNING) |
 | Native hook connection fails | The connection is dropped and the hook reconnects. Calls queued are dropped | `Native event hook connection failed` (WARNING) |
-| Mapping lacks a draw block key | No draw block, so no `FEATURE_DRAW_LIST`: `DrawList.isAvailable` stays false, and NPC Indicators draws on the overlay | `Native event hook: no scene or camera layout in mapping <version>; the draw list isn't drawn in the game.` (INFO) |
-| More than 1,024 draw list items | The rest are left out | `More than 1024 draw list items; the rest aren't drawn` (WARNING, once) |
-| Draw list atlas full | Sprites that don't fit are left out until the hook reconnects | `The draw list's sprite atlas is full; new sprites aren't drawn until the native hook reconnects` (WARNING, once) |
+| More than 8,192 draw list items | The rest are left out | `More than 8192 draw list items; the rest aren't drawn` (WARNING, once) |
+| More than 65,536 path points and characters | The items from there on are left out | `More than 65536 draw list path points and characters; the rest aren't drawn` (WARNING, once) |
+| Draw list atlas full | Sprites and texts that don't fit are left out until the hook reconnects | `The draw list's sprite atlas is full; new sprites and characters aren't drawn until the native hook reconnects` (WARNING, once) |
+| Every tile highlight channel is taken | The styles that found none are drawn by the draw list instead | None |
+| Hook drops while world layers draw | The layers keep their state: highlights and draw list items are sent again on reconnect | None |
 | The draw list's shader doesn't compile | Batches aren't drawn for that GL context; the overlay surface is unaffected | None |
 
 Under MinGW the SEH guards are no-ops ([`guard.h`](../../client/src/main/native/kraken_hook/src/core/guard.h)). A fault in
@@ -875,14 +927,13 @@ local testing.
 
 | Value | Where | Meaning |
 |---|---|---|
-| 20 ms | `GameSession.POLL_INTERVAL_MS` | Poll loop period, which also runs the frame listener. The loop holds a 1 ms Windows timer (`TimerResolution`), so the wait isn't stretched to the default 15.6 ms tick (about 31 ms) |
-| 250 ms | `GameSession.HOOKED_EVENT_POLL_MS` | Event read safety interval while the hook is connected |
+| 20 ms | `GameSession.POLL_INTERVAL_MS` | Poll loop period, which also runs the frame listener |
+| 250 ms | `GameSession.EVENT_POLL_MS` | Event read safety interval |
 | 150 ms | `GameSession.RENDER_INTERVAL_MS` | Poll listener period (dev tools) |
-| 240 fps, 1 to 240 | `KrakenConfig.overlayFrameRate` | Cap on the frames nothing waits on. In the game, frames follow the game's presents up to it (`OverlayRenderer.MAX_FRAME_RATE`, 240); in the window, at most `WINDOW_MAX_FRAME_RATE` (50) |
+| 240 fps, 1 to 240 | `KrakenConfig.overlayFrameRate` | Cap on the frames nothing waits on. Frames follow the game's presents up to it (`OverlayRenderer.MAX_FRAME_RATE`, 240) |
 | 10 ms | `protocol.h` `FRAME_WAIT_MS` | Longest the game thread (and the present) waits for a frame's overlay |
 | 3 | `protocol.h` `MAX_FRAME_MISSES` | Waits in a row that may run out before the game stops waiting for Java |
 | 8 | `frames.cpp` `TAGGED` | Recent frames whose tags the present can look up |
-| 2 s | `GameSurface.ADOPT_GRACE_NANOS` | Time for the DLL to draw a new surface |
 | 3 s | `FrameRates.GAME_STALE_NANOS` | Age at which the game's rate reads as unknown |
 | 250 ms | `FrameRates.FOCUS_SETTLE_MS` | Focus settle before the cap follows it |
 | 20 fps, 1 to 50 | `KrakenConfig.unfocusedFps` | Cap while unfocused |
@@ -894,7 +945,11 @@ local testing.
 | 65535 bytes | `NativeCall.MAX_DATA` | Data block per call |
 | 16384 | `protocol.h` `SURFACE_MAX_SIDE` | Largest surface side the DLL opens |
 | 1000 | `protocol.h` `MAX_FRAME_LIMIT` | Cap above this means no cap |
-| 1024 | `protocol.h` `MAX_DRAW_ITEMS`, `WireDrawList.MAX_ITEMS` | Draw list items |
+| 8192 | `protocol.h` `MAX_DRAW_ITEMS`, `WireDrawList.MAX_ITEMS` | Draw list items |
+| 65536 | `protocol.h` `MAX_DRAW_POINTS`, `WireDrawList.MAX_POINTS` | Path points and text glyphs over a whole list |
+| 256 | `protocol.h` `MAX_PATH_POINTS`, `MAX_TEXT_GLYPHS`; `DrawItem.Path.MAX_POINTS`, `DrawItem.Text.MAX_LENGTH` | Points of one path, characters of one text |
+| 50 local units | `drawlist.cpp` `NEAR_DEPTH` | How far in front of the eye an open line is cut |
+| 16 pixels | `TileHighlighter.MAX_WIDTH` | Widest tile outline asked of the game |
 | 1024 × 1024 | `protocol.h` `DRAW_ATLAS_SIZE`, `WireDrawList.ATLAS_SIZE` | The draw list's sprite atlas, 4 MB |
 | 4 | `drawlist.cpp` `SLOTS` | Resolved batches waiting for their present |
 | 64 | `DrawItem.TileArea.MAX_SIZE` | Tiles a tile area spans along each side |
@@ -909,12 +964,14 @@ Java tests, run with `./gradlew :api:test` and `./gradlew :client:test`:
 | [`HighlightsTest`](../../api/src/test/java/com/kraken/api/highlight/HighlightsTest.java) | Channel allocation, every style field's offset, each target's arguments, diffs in `set`, names as short strings, reconnect re-apply, broken connections, `releaseAll`, a mapping without the keys |
 | [`NativeCallTest`](../../api/src/test/java/com/kraken/api/internal/invoke/NativeCallTest.java) | Aligned data copies in one block, scratch offsets, packing of indirect offsets, value semantics, the eight-argument limit |
 | [`NativeProtocolTest`](../../client/src/test/java/com/kraken/client/callback/NativeProtocolTest.java) | The byte framing of `CALLS`, `SURFACE`, `FRAME_LIMIT`, `DRAW_SPRITES` (split under the frame limit), `DRAW_LIST`, the script block and the draw block (against every bundled mapping), and parsing of raised and script events |
-| [`DrawListTest`](../../api/src/test/java/com/kraken/api/draw/DrawListTest.java) | Anchors, sending on connect and reconnect and not when unchanged, layer order and closing, images placed once, premultiplied and sent before the list, resending after a failed send, the atlas-full and item caps |
+| [`DrawListTest`](../../api/src/test/java/com/kraken/api/draw/DrawListTest.java) | NPC, player, tile and local anchors, sending on connect and reconnect and not when unchanged, layer order and closing, paths and lines, a text's glyphs (each character sent once, alignment, offset, scale, effect), images placed once, premultiplied and sent before the list, resending after a failed send, the atlas-full, item and point caps |
 | [`AtlasPackerTest`](../../api/src/test/java/com/kraken/api/internal/draw/AtlasPackerTest.java) | Shelves, gaps, the reserved rows, a full atlas, reset |
-| [`WorldLabelsTest`](../../client/src/test/java/com/kraken/client/ui/overlay/WorldLabelsTest.java) | A label's place on its anchor, its colours and shadow, framebuffer scale, the same image for the same label |
-| [`NpcDrawItemsTest`](../../client/src/test/java/com/kraken/client/plugins/npchighlight/NpcDrawItemsTest.java) | The tile areas NPC Indicators sends for each tile style |
-| [`GameSurfaceTest`](../../client/src/test/java/com/kraken/client/ui/overlay/GameSurfaceTest.java) | GL 3 and framebuffer requirements, the first frame, slot choice, slot reuse clearing rows, a new size making a new generation, the 2 s refusal, a disconnect closing the mapping, draw requests, frame sync changes, `finish`, slot tags and sequences, leaving a slot the DLL starts reading. Uses a fake `RegionFactory`, not Win32 |
-| [`OverlayRendererTest`](../../client/src/test/java/com/kraken/client/ui/overlay/OverlayRendererTest.java) | Finding the rows with pixels, the frame schedule at poll and game frame rates, the cap, restarts, clearing rows |
+| [`WorldLayerTest`](../../client/src/test/java/com/kraken/client/ui/overlay/WorldLayerTest.java) | Where tiles and items go (game highlights, draw list, logged out), closing; a tile mark's highlight style, a channel per style and the styles handed back when none is free |
+| [`MarksTest`](../../client/src/test/java/com/kraken/client/ui/devtools/tools/MarksTest.java) | The items the dev tools' marks become: tiles, actors, edges, corners, labels, air points, markers |
+| [`NpcDrawItemsTest`](../../client/src/test/java/com/kraken/client/plugins/npchighlight/NpcDrawItemsTest.java) | The tile areas NPC Indicators draws for each tile style, the tiles for a hull the game can't draw, the respawn countdown |
+| [`GroundMarkerPluginTest`](../../client/src/test/java/com/kraken/client/plugins/groundmarkers/GroundMarkerPluginTest.java) | Which marks are drawn (plane, distance), and the tiles and labels they become |
+| [`GameSurfaceTest`](../../client/src/test/java/com/kraken/client/ui/overlay/GameSurfaceTest.java) | GL 3 and framebuffer requirements, the first frame, slot choice, slot reuse clearing rows, a new size making a new generation, a disconnect closing the mapping, draw requests, frame sync changes, `finish`, slot tags and sequences, leaving a slot the DLL starts reading. Uses a fake `RegionFactory`, not Win32 |
+| [`OverlayRendererTest`](../../client/src/test/java/com/kraken/client/ui/overlay/OverlayRendererTest.java) | Finding the rows with pixels, the frame schedule at poll and game frame rates, the cap, restarts, clearing rows, that only an overlay placed over the scene asks for frame sync |
 | [`OverlayCompositorTest`](../../client/src/test/java/com/kraken/client/ui/overlay/OverlayCompositorTest.java) | Anchors and stacks, layers and priorities, failing overlays, editing outlines, the shared top-right stack |
 | [`OverlayManagerTest`](../../client/src/test/java/com/kraken/client/ui/overlay/OverlayManagerTest.java), `OverlayDragTest` | Saved placements, reset, drag and resize geometry |
 | [`FrameRatesTest`](../../client/src/test/java/com/kraken/client/FrameRatesTest.java) | The one-second meter, the game rate, the unfocused cap |
@@ -927,10 +984,13 @@ Updater tests, run from `updater/` with `uv run python -m unittest discover -s t
 - `tests/test_golden.py` checks the accepted 241.3 values in [`241.3.golden.json`](../../updater/corpus/241.3.golden.json).
   It skips unless the build's binary and `program.db` are cached. A skip isn't a pass.
 
+The client's tests can use the API's `GameFixture` and `FakeMemory` (`client/build.gradle` adds the API's test
+output), which is how `MarksTest` reads a scene.
+
 Not covered by any automated test: the DLL (there are no C++ tests, so the draw list's resolving and drawing too), the
 GL draw, the present hook, the Win32 mapping
-calls in `MappedRegion`, `GameOverlay`'s click-through window, `FpsOverlay`, and the Alt editor's window. To test a new
-surface behaviour, pass a fake `RegionFactory` and a clock to `GameSurface`, as `GameSurfaceTest` does.
+calls in `MappedRegion`, `FpsOverlay`, and the Alt editor's window. To test a new surface behaviour, pass a fake
+`RegionFactory` to `GameSurface`, as `GameSurfaceTest` does.
 
 ## Known Gaps and Live Checks
 
@@ -942,17 +1002,18 @@ Code gaps, found by reading the code against this page:
    and Java never splits a batch. `setInvoker` sends the whole reconnect as one batch, so a very large set of highlights
    is refused on reconnect. Java logs the skipped count from `CALLS_DONE`. Reaching the limit takes a very large set of
    targets.
-3. **Overlays are hidden for up to 2 s while a new surface waits.** During the grace, `isAvailable` stays true, so the
-   window is cleared and the surface isn't drawn yet. The overlay shows in neither place until the refusal or the first
-   draw.
-4. **A refusal lasts the whole connection**, even if the framebuffer later changes size.
-5. **`Highlights.releaseAll()` has no caller.** Its Javadoc says the client calls it as it shuts down. Shutdown relies on
+3. **`Highlights.releaseAll()` has no caller.** Its Javadoc says the client calls it as it shuts down. Shutdown relies on
    the plugins releasing their channels, followed by the one-second flush.
-6. **The protocol names differ.** `protocol.h` calls the bits `FEATURE_PUMP` and `FEATURE_PRESENT`. Java calls them
+4. **The protocol names differ.** `protocol.h` calls the bits `FEATURE_PUMP` and `FEATURE_PRESENT`. Java calls them
    `FEATURE_CALLS` and `FEATURE_OVERLAY`. The values match.
-7. **Without frame sync, the overlay trails the scene.** It is drawn from whatever state the game is in after a
-   present and shown at the next one.
-8. **A slow overlay slows the game.** With frame sync, each frame waits for Java, up to 10 ms.
+5. **Without frame sync, an overlay that follows the scene trails it.** It is drawn from whatever state the game is
+   in after a present and shown at the next one. World layers use the draw list instead.
+6. **A slow overlay slows the game.** With frame sync, each frame waits for Java, up to 10 ms.
+7. **The draw list is drawn over the finished frame.** Its items cover the game's interface and menus and are never
+   hidden by walls. Drawing between the scene and interface passes needs a hook point that hasn't been found.
+8. **A game tile highlight has one colour.** A tile's fill takes its outline's colour, so Ground Markers' black fill
+    and Tile Indicators' own fill colours are only kept for tiles that find no highlight channel.
+9. **The draw list only looks in the top-level world.** An actor in a sub-world draws nothing.
 
 Live checks still pending. Each of these needs a running client, and none is covered by a test:
 
@@ -962,7 +1023,7 @@ Live checks still pending. Each of these needs a running client, and none is cov
 - The present hook runs with the context current on both the direct path and the render-thread path. The overlay lines
   up in fixed, resizable and stretched windows, and with UI scaling.
 - The GL 3.0, 3.1 and 3.2 shader paths. A 3.2 context uses the `150` shader, and 3.0 and 3.1 use `130`.
-  Each should either draw the overlay or refuse cleanly after the grace.
+  Each should draw the overlay.
 - Surface cost: upload time per frame at 1080p and 4K, and that an empty overlay costs nothing.
 - Frames per present: with Show FPS on, Overlays matches Game up to the cap, and a moving camera shows no judder.
 - Frame sync: tile and NPC outlines stay on their tiles while the camera turns and the player walks; the game's frame
@@ -971,14 +1032,16 @@ Live checks still pending. Each of these needs a running client, and none is cov
   and leaves logic and highlights working while held.
 - Alt-drag with the surface: Alt is seen while the game has the keyboard, a click on an overlay leaves the game focused,
   and a dragged overlay stays under the pointer with UI scaling.
-- The refusal path: a DLL that doesn't draw should produce the refusal line after 2 s and bring the overlay back in the
-  window.
-- Draw list: with "Draw world overlays in the game's frame" and "Compare with the overlay" on, NPC Indicators' tiles
-  and names stay on the scene while the camera turns, zooms and the player walks, while the magenta ones trail. The
-  magenta ones also move in whole canvas pixels, so they step at UI scaling.
+- Draw list: NPC Indicators' tiles and names stay on the scene while the camera turns, zooms and the player walks.
 - Draw list: a walking NPC's tile against its model. A tile that steps while the model glides would mean the client
   smooths models between client cycles and `Actor.fineX/fineZ` change only once a cycle.
-- Draw list: the game's frame rate with the native path and with the overlay, with "Keep in step with the game" off
-  (the respawn overlay is always added, so frame sync would otherwise run in both).
+- Draw list: the game's frame rate with world layers drawing, against the same with the plugins off.
 - Draw list: resize, stretched mode and UI scaling; login, logout and world hops; an NPC despawning (its items go the
   same frame); about 50 highlighted NPCs; a hook reconnect (sprites and items sent again).
+- Draw list, new anchors: a player anchor follows the player (and the low half of its address tells two players at
+  one index apart), a tile anchor stays on its tile across a scene rebuild and disappears on another plane.
+- Draw list, new items: text is sharp and placed as the overlay placed it, with its shadow or outline; a long line
+  (the dev tools' map square borders) is cut at the camera instead of vanishing or streaking across the screen.
+- Tile highlights: Ground Markers' and Tile Indicators' tiles appear inside the scene, in the right colours, and
+  come back after a scene rebuild, a logout and a hop; the hovered tile keeps up with the mouse.
+- Dev tools: the NPC, player, object and tile flag marks stay on the scene while the camera moves.

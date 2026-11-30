@@ -45,8 +45,8 @@ import java.util.logging.Logger;
  * packet helpers. Examine has no body that sends anything, and the minimap walk's packet is built inline by the
  * client's minimap click handler, so neither is sent.
  *
- * <p>Calls only reach the client while its native hook is connected ({@link #isAvailable()}); actions asked for before
- * that are dropped, not queued, since an action is only meant for the moment it is asked.
+ * <p>An action asked for while the native hook's connection is down is dropped, not queued, since an action is only
+ * meant for the moment it is asked.
  *
  * <p>Thread-safe.
  */
@@ -185,20 +185,10 @@ public final class Actions {
     }
 
     /**
-     * Whether actions reach the client now: the hook is connected.
-     *
-     * @return true while calls reach the client
-     */
-    public synchronized boolean isAvailable() {
-        return invoker != null;
-    }
-
-    /**
-     * Whether this build's mapping has the row body an action needs. An action without one is never sent, hook or
-     * not.
+     * Whether this build's mapping has the row body an action needs. An action without one is never sent.
      *
      * @param action the action
-     * @return true if the action can be run once the hook connects
+     * @return true if the action can be run
      */
     public boolean isSupported(MenuAction action) {
         Op op = ops.get(action);

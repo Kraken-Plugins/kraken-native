@@ -6,7 +6,7 @@ import lombok.Value;
 import java.awt.Color;
 
 /**
- * A marked tile of the loaded area, as the overlay draws it.
+ * A marked tile of the loaded area, as it is drawn.
  */
 @Value
 class ColorTileMarker {

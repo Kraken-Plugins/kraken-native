@@ -36,7 +36,7 @@ flowchart LR
 There are two sources of change, and they feed the same events.
 
 - **Polling diffs.** Each tracker keeps a baseline of one kind of state and compares a fresh read with it on every
-  poll, or on the game's ticks. Every event can come from this path alone, so the hook is optional.
+  poll, or on the game's ticks. Every event except the script events is found by this path, and a raise only makes it run sooner.
 - **Native raises.** The DLL detours a set of client functions. Each call sends a message before the original runs.
   A raise carries no event. It says that the state it concerns may have changed, and the next poll reads it.
 
@@ -178,11 +178,11 @@ Shared raisers are common on 241.3. `functions.dispatchEvent` is the raiser for 
 ### The Hook Server
 
 [`NativeEventServer`](../../client/src/main/java/com/kraken/client/callback/NativeEventServer.java) owns the connection
-to the DLL. It exists once the API attaches, and `KrakenClient` calls `install()` as an attach listener.
+to the DLL. It exists once the API attaches, and `ProcessAttacher` calls `connect()` on the attach thread before any attach
+listener runs. If it throws, the attach fails.
 
-1. `install()` starts a thread named `kraken-hook-install` on the first attach. Later calls do nothing.
-2. The DLL is extracted from the jar (`/native/kraken_hook.dll`) to a temporary file, because `LoadLibraryA` needs a
-   path on disk. A missing DLL is logged, and the events come from the poll alone.
+1. `connect()` finds the DLL: the file `-Dkraken.hook.dll` names, or the jar's `/native/kraken_hook.dll` extracted to a
+   temporary file, because `LoadLibraryA` needs a path on disk. A missing DLL throws.
 3. `build()` makes the slot table from the mapping and
    [`NativeEvents`](../../client/src/main/java/com/kraken/client/callback/NativeEvents.java). Each distinct raiser RVA
    gets one slot. Function hooks get synthetic ids from 1000 upward, in `NativeEvents.FUNCTIONS`
@@ -191,9 +191,10 @@ to the DLL. It exists once the API attaches, and `KrakenClient` calls `install()
    the magic `KRK5`, then per slot the RVA, the fixed id, the id register, the argument count and the capture plan.
    After the slots come the drawing functions and the script block (`scriptLayout`). Byte layouts are in
    [native-protocol.md](native-protocol.md).
-5. The server binds the loopback port 42069 and starts `kraken-hook-server`. `CallbackInjector` then injects the DLL.
-6. Each connection gets the handshake, and `session.setHookConnected(true)` follows. Messages are read until the
-   connection closes, then the hook is marked disconnected. The DLL reconnects after a dropped socket.
+5. The server binds the loopback port 42069 and starts `kraken-hook-server`. `CallbackInjector` then injects the DLL,
+   and `connect()` waits up to 15 seconds for the DLL's STATUS message.
+6. Each connection gets the handshake. Messages are read until the connection closes. The DLL reconnects after a
+   dropped socket, and the server hands every hook over again.
 
 On 241.3 the handshake has 23 slots: 11 raisers for the Lua events and 12 function hooks, with no overlap. The four
 script hooks come from the script block, not from slots.
@@ -392,7 +393,7 @@ Notes on the phases:
 `onTrigger` on every tracker in that route, whether or not the tracker has subscribers. Trackers that take payloads
 override `onTrigger`. The default sets a flag, which only the gated trackers check.
 
-A name with no route does nothing except request a poll.
+A name with no route does nothing except request a read.
 
 ## Trackers
 
@@ -559,7 +560,7 @@ stacks are as they were at the report, not as they are when the handler runs.
 Each event, its source and where it's produced. The sources are:
 
 - **Counter**: follows the game's tick or cycle counter.
-- **Poll**: a diff only. The hook is not needed.
+- **Poll**: a diff only, with no raise of its own.
 - **Hook-accelerated**: a diff, read earlier when a raise arrives.
 - **Ordered report**: applies the hook's reports in order, then compares.
 - **Hook only**: the hook is the only source.
@@ -642,7 +643,7 @@ The full steps are in [cookbook.md](cookbook.md). In outline:
 ## Testing
 
 - **`GameSessionTest`** builds a session with the package-private constructor, whose loop waits 60 seconds, so only a
-  wake moves it. `setHookConnected(true)` and `start()`, then `onNative` wakes the loop and reads the game at once, and
+  wake moves it. `start()`, then `onNative` wakes the loop and reads the game at once, and
   `onScript` posts a script event without a read.
 - **`EventSourceTest`** drives `EventSource.poll()` directly. `recordLate` subscribes after the first poll, to test silent
   baselines. A `LateIncrement` memory wrapper steps the cycle counter just after a read, as a client cycle that a
@@ -682,7 +683,7 @@ WSL with `uv run python -m unittest discover -s tests -t .` (see [updater.md](up
   tile, is unconfirmed. `LocTracker` logs that once, and the whole-scene read per tick is the fallback.
 - **Projectiles.** `ProjectileTracker` reads every poll whatever its triggers. `projectileStep` (opt-in, with
   `kraken.hook.projectileStep=true`) only makes polls more frequent, at a raise for each projectile each cycle.
-- **Focus.** `FocusTracker` has no raise of its own. It is read on every poll, and while the hook delivers `clientCycle`
+- **Focus.** `FocusTracker` has no raise of its own. It is read on every poll, and as the hook delivers `clientCycle`
   raises, a poll runs about once per client cycle.
 - **Diff blind spots.** A change that is undone between two reads is missed by any tracker that doesn't receive reports.
   Interfaces and varcs are covered by their reports. Other state isn't.

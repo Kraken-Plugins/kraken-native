@@ -49,8 +49,8 @@ import java.util.logging.Logger;
  * Posts the game events ({@code com.kraken.api.events}) on an {@code EventBus}, by comparing successive reads of the
  * {@link Client}: spawns carry pinned handles and notice a new actor taking an old one's index, vars follow the
  * client's working copy, game states are every raw change, and tracking that starts as the API attaches replays the
- * current state. {@code GameSession}'s poll loop calls {@link #poll()} on the poll thread about every 20 ms, and right
- * after each raise the native hook pushes.
+ * current state. {@code GameSession}'s poll loop calls {@link #poll()} on the poll thread right after each raise the
+ * native hook pushes, the client's cycle among them, so about every 20 ms.
  *
  * <p>Each kind of state is a {@link Tracker}; see that class for how tracking starts, replays and stops. The trackers
  * share a {@link TrackerContext} (the client, the bus and the after-tick flag).
@@ -186,13 +186,12 @@ public final class EventSource {
 
     /**
      * Applies a native event raise pushed by the hook: records a trigger on each tracker that wants it, so the next
-     * {@link #poll()} reads and posts for it instead of waiting on the timer. Does not itself post events or read the
+     * {@link #poll()} reads and posts for it. Does not itself post events or read the
      * game; the trackers do, in their usual order, on the poll. Poll thread only (the hook server hands these over with
      * {@code GameSession.invoke}, which runs them just before the poll).
      *
      * <p>Names the trackers don't recognise are ignored, so a hook for an event the API doesn't mirror (or that a
-     * build raises but no tracker handles) costs nothing. With no hook at all, this is never called and the poll path
-     * is unchanged.
+     * build raises but no tracker handles) costs nothing.
      *
      * <p>A {@code clientCycle} raise is counted instead: it tells the next poll that a cycle has started, so the poll
      * waits briefly for the cycle counter to step rather than posting that {@code ClientTick} a cycle late.

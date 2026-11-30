@@ -83,7 +83,6 @@ class ActionsTest {
 
     @Test
     void theSeedMappingSupportsTheSubjectsTheClickAndTheDialogs() {
-        assertTrue(actions.isAvailable());
         assertTrue(actions.isMouseClickSupported());
         assertTrue(actions.isDialogSupported());
         for (MenuAction action : List.of(MenuAction.NPC_FIRST_OPTION, MenuAction.NPC_FIFTH_OPTION,
@@ -522,7 +521,6 @@ class ActionsTest {
         assertTrue(sent.isEmpty(), "nothing goes out for an action without a row body");
 
         actions.setInvoker(null);
-        assertFalse(actions.isAvailable());
         assertFalse(actions.menuAction(0, 0, MenuAction.NPC_FIRST_OPTION, 1));
         assertFalse(actions.walk(new WorldPoint(1, 2, 0)));
         assertFalse(actions.resumeCountDialog(1));

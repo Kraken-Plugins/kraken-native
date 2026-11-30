@@ -67,6 +67,11 @@ final class LocationTool extends DevTool<LocationTool.Where> {
     }
 
     @Override
+    public boolean paintsScreen() {
+        return true;
+    }
+
+    @Override
     protected void paintOverlay(Where where, OverlayContext overlay) {
         overlay.infoPanel("Location", facts(where, true));
     }

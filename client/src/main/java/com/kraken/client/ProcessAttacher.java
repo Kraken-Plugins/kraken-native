@@ -9,6 +9,7 @@ import com.kraken.api.GameSession;
 import com.kraken.api.UnsupportedBuildException;
 import com.kraken.api.eventbus.EventBus;
 import com.kraken.api.mapping.Mapping;
+import com.kraken.client.callback.NativeEventServer;
 import lombok.Getter;
 import lombok.extern.java.Log;
 
@@ -25,8 +26,10 @@ import java.util.logging.Level;
  * Attaches a {@link GameSession} to the running osclient.exe. {@link #start} reads the exe's build and its mapping,
  * then attaches in the background (retrying while the client boots), posting the game events on the client's
  * {@link EventBus}. Once attached it creates the session injector, a child of the client's injector with the
- * {@link SessionModule} bindings (the {@link GameSession}, its {@code Client} and {@code Mapping}), hands it to the
- * attach listeners, which load the plugins under it, and then hands each API poll to every poll listener.
+ * {@link SessionModule} bindings (the {@link GameSession}, its {@code Client} and {@code Mapping}), and injects the
+ * native hook ({@link NativeEventServer#connect}). The client works through the hook, so an attach whose hook fails
+ * is a failed attach. Then it hands the session injector to the attach listeners, which load the plugins under it,
+ * and each API poll to every poll listener.
  *
  * <p>Components that exist before the game does (the frame, the dev tools, the overlay renderer) follow the state and
  * polls through the listeners here.
@@ -51,7 +54,7 @@ public final class ProcessAttacher {
         ATTACHING,
 
         /**
-         * Attached: the API reads the game.
+         * Attached: the API reads the game and the native hook is connected.
          */
         ATTACHED,
 
@@ -168,8 +171,8 @@ public final class ProcessAttacher {
     }
 
     /**
-     * Runs a listener once the API attaches, on the attach thread before the API's first poll. A listener added after
-     * that never runs; check {@link #attached()} as well.
+     * Runs a listener once the API attaches and the native hook is connected, on the attach thread before the API's
+     * first poll. A listener added after that never runs; check {@link #attached()} as well.
      *
      * @param listener takes the session injector, which binds the attached {@link GameSession}, its {@code Client}
      *                 and {@code Mapping} ({@link SessionModule})
@@ -201,7 +204,8 @@ public final class ProcessAttacher {
     }
 
     /**
-     * Attaches to the game, builds the session injector and starts the API's poll loop. Runs on the attach thread.
+     * Attaches to the game, builds the session injector, injects the native hook and starts the API's poll loop. Runs
+     * on the attach thread.
      *
      * @param pid the game's process id
      */
@@ -238,6 +242,14 @@ public final class ProcessAttacher {
             log.log(Level.SEVERE, "Could not create the session injector", e);
             attached.close();
             setState(State.FAILED, "Could not attach to osclient.exe. See the console.");
+            return;
+        }
+        try {
+            sessionInjector.getInstance(NativeEventServer.class).connect();
+        } catch (RuntimeException e) {
+            log.log(Level.SEVERE, "Could not inject the native hook into osclient.exe", e);
+            attached.close();
+            setState(State.FAILED, "Could not inject the native hook. See the console.");
             return;
         }
         attached.setPollListener(() -> poll(attached));

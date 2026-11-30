@@ -10,8 +10,13 @@ import com.kraken.api.Client;
 import com.kraken.api.GameState;
 import com.kraken.api.MenuAction;
 import com.kraken.api.MenuEntry;
+import com.kraken.api.actor.Player;
 import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawFont;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.eventbus.Subscribe;
+import com.kraken.api.events.ClientTick;
 import com.kraken.api.events.GameStateChanged;
 import com.kraken.api.events.MenuEntryAdded;
 import com.kraken.api.events.MenuEntryRemoved;
@@ -32,7 +37,9 @@ import com.kraken.client.plugins.PluginDescriptor;
 import com.kraken.client.plugins.config.ConfigManager;
 import com.kraken.client.plugins.config.Keybind;
 import com.kraken.client.ui.Prompts;
-import com.kraken.client.ui.overlay.OverlayManager;
+import com.kraken.client.ui.overlay.TileMark;
+import com.kraken.client.ui.overlay.WorldLayer;
+import com.kraken.client.ui.overlay.WorldOverlays;
 import lombok.extern.java.Log;
 
 import java.awt.Color;
@@ -60,9 +67,12 @@ import javax.swing.SwingUtilities;
  * (Import, Export and Clear on the settings page).
  *
  * <p>{@link #points}, the marks of the loaded area, is rebuilt on the client thread when the plugin starts, when a
- * map finishes loading and when the saved marks change, and swapped whole so the overlay reads it without locking.
- * Instanced areas aren't translated to their template regions, so marks saved for a region don't show in an
- * instance built from it.
+ * map finishes loading and when the saved marks change, and swapped whole. Instanced areas aren't translated to their
+ * template regions, so marks saved for a region don't show in an instance built from it.
+ *
+ * <p>Every client tick the marks on the player's plane within {@link #MAX_DRAW_DISTANCE} tiles go to a
+ * {@link WorldLayer}: the game draws the tiles as its own tile highlights where it can, and the labels, and the tiles
+ * it can't take, are drawn over the game's frames.
  *
  * <p>The menu rows ({@link GroundMarkerMenu}) are rules the native hook applies as the client rebuilds the menu
  * ({@link MenuEdits}): made for a Walk here row when it appears while Shift is held, or when Shift goes down over it,
@@ -77,6 +87,11 @@ import javax.swing.SwingUtilities;
         enabledByDefault = false
 )
 public class GroundMarkerPlugin extends Plugin {
+
+    /**
+     * How far from the player, in tiles, marks are drawn.
+     */
+    static final int MAX_DRAW_DISTANCE = 32;
 
     private static final String REGION_PREFIX = "region_";
     private static final Type POINT_LIST = new TypeToken<List<GroundMarkerPoint>>() {
@@ -100,10 +115,7 @@ public class GroundMarkerPlugin extends Plugin {
     private ConfigManager configManager;
 
     @Inject
-    private OverlayManager overlayManager;
-
-    @Inject
-    private GroundMarkerOverlay overlay;
+    private WorldOverlays worldOverlays;
 
     @Inject
     private KeyManager keyManager;
@@ -115,6 +127,11 @@ public class GroundMarkerPlugin extends Plugin {
      * The marks of the loaded area, swapped whole on the client thread.
      */
     private volatile List<ColorTileMarker> points = List.of();
+
+    /**
+     * The tiles and labels drawn on the scene, held from {@code startUp} to {@code shutDown}.
+     */
+    private volatile WorldLayer worldLayer;
 
     /**
      * The ids of the rules adding the menu rows next to each Walk here row, by the row's identity. Client thread only.
@@ -148,7 +165,7 @@ public class GroundMarkerPlugin extends Plugin {
 
     @Override
     protected void startUp() {
-        overlayManager.add(overlay);
+        worldLayer = worldOverlays.createLayer();
         keyManager.registerHotkeyListener(markListener);
         keyManager.registerHotkeyListener(shiftListener);
         clientThread.invoke(this::loadPoints);
@@ -158,18 +175,13 @@ public class GroundMarkerPlugin extends Plugin {
     protected void shutDown() {
         keyManager.unregisterHotkeyListener(shiftListener);
         keyManager.unregisterHotkeyListener(markListener);
-        overlayManager.remove(overlay);
+        WorldLayer layer = worldLayer;
+        worldLayer = null;
+        if (layer != null) {
+            layer.close();
+        }
         points = List.of();
         clientThread.invoke(this::removeMenuRows);
-    }
-
-    /**
-     * The marks of the loaded area.
-     *
-     * @return the marks; empty while logged out
-     */
-    List<ColorTileMarker> getPoints() {
-        return points;
     }
 
     @Subscribe
@@ -177,6 +189,84 @@ public class GroundMarkerPlugin extends Plugin {
         if (event.getGameState() == GameState.LOGGED_IN) {
             loadPoints();
         }
+    }
+
+    @Subscribe
+    public void onClientTick(ClientTick event) {
+        WorldLayer layer = worldLayer;
+        if (layer == null) {
+            return;
+        }
+        List<ColorTileMarker> marks = points;
+        Player player = client.getLocalPlayer();
+        WorldView view = client.getTopLevelWorldView();
+        if (marks.isEmpty() || player == null || view == null) {
+            layer.clear();
+            return;
+        }
+        List<ColorTileMarker> shown = shown(marks, view.getPlane(), player.getWorldLocation());
+        layer.set(tileMarks(shown, config.markerColor(), config.borderWidth(), config.fillOpacity()),
+                labels(shown, config.markerColor(), layer.font()));
+    }
+
+    /**
+     * The marks drawn now: those on the player's plane and near the player.
+     *
+     * @param marks  the marks of the loaded area
+     * @param plane  the plane the player is on
+     * @param player the player's tile, or null if it is unknown, which draws every mark on the plane
+     * @return the marks on the plane within {@link #MAX_DRAW_DISTANCE} tiles of the player
+     */
+    static List<ColorTileMarker> shown(List<ColorTileMarker> marks, int plane, WorldPoint player) {
+        List<ColorTileMarker> shown = new ArrayList<>(marks.size());
+        for (ColorTileMarker mark : marks) {
+            WorldPoint tile = mark.getWorldPoint();
+            if (tile.getPlane() == plane && (player == null || tile.distanceTo(player) < MAX_DRAW_DISTANCE)) {
+                shown.add(mark);
+            }
+        }
+        return shown;
+    }
+
+    /**
+     * The tiles the marks outline and fill.
+     *
+     * @param marks       the marks to draw
+     * @param tileColor   the outline colour of a mark with none of its own
+     * @param borderWidth the outline's width
+     * @param fillOpacity the fill's opacity, 0 to 255
+     * @return a tile for each mark, outlined in its colour and filled with black at the opacity
+     */
+    static List<TileMark> tileMarks(List<ColorTileMarker> marks, Color tileColor, double borderWidth,
+                                    int fillOpacity) {
+        Color fill = new Color(0, 0, 0, Math.max(0, Math.min(255, fillOpacity)));
+        List<TileMark> tiles = new ArrayList<>(marks.size());
+        for (ColorTileMarker mark : marks) {
+            Color color = mark.getColor() != null ? mark.getColor() : tileColor;
+            tiles.add(new TileMark(mark.getWorldPoint(), color, fill, (float) borderWidth));
+        }
+        return tiles;
+    }
+
+    /**
+     * The labels written on the marks that have one.
+     *
+     * @param marks     the marks to draw
+     * @param tileColor the colour of a mark with none of its own
+     * @param font      the font labels are drawn in
+     * @return a label for each labelled mark, centred on its tile in the mark's colour, drawn opaque
+     */
+    static List<DrawItem> labels(List<ColorTileMarker> marks, Color tileColor, DrawFont font) {
+        List<DrawItem> labels = new ArrayList<>();
+        for (ColorTileMarker mark : marks) {
+            String label = mark.getLabel();
+            if (label != null && !label.isEmpty()) {
+                Color color = mark.getColor() != null ? mark.getColor() : tileColor;
+                labels.add(DrawItem.Text.label(Anchor.tile(mark.getWorldPoint()), label, font,
+                        new Color(color.getRGB() | 0xff000000, true)));
+            }
+        }
+        return labels;
     }
 
     @Subscribe

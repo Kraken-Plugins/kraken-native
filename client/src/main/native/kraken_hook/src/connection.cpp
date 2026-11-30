@@ -193,7 +193,7 @@ bool readBlock(void (*install)(FrameReader)) {
 }
 
 /**
- * Reads the handshake and installs any hooks not installed yet. The handshake is: magic "KRKA", a
+ * Reads the handshake and installs any hooks not installed yet. The handshake is: magic "KRKB", a
  * u16 slot count, each slot's rva, id configuration, argument count and capture plan, then the
  * Client* slot, the pump function and the present function, then seven length-prefixed blocks: the
  * script block, the menu block, the key block, the visibility block, the component block, the frame
@@ -206,7 +206,7 @@ bool readBlock(void (*install)(FrameReader)) {
  */
 bool readHandshake() {
     char magic[4];
-    if (!recvExact(magic, 4) || std::memcmp(magic, "KRKA", 4) != 0) {
+    if (!recvExact(magic, 4) || std::memcmp(magic, "KRKB", 4) != 0) {
         return false;
     }
     uint16_t count = 0;
@@ -420,7 +420,7 @@ bool init() {
 
 void run() {
     // Hooks stay installed across reconnects; a dropped socket costs the client latency, not events,
-    // because the Java side keeps polling as a fallback. A dropped socket also drops the queued calls
+    // because the Java side still reads on its safety interval. A dropped socket also drops the queued calls
     // and component ops, stops the overlay, since nothing would keep it current, turns frame sync off,
     // stops the script events, drops the menu rules and key table, shows again what the visibility
     // rules hid, drops the draw list's items and lifts the frame cap.

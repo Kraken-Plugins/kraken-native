@@ -1,4 +1,4 @@
-// The wire format shared with the Kraken client: protocol v10, little-endian. Every value here must match
+// The wire format shared with the Kraken client: protocol v11, little-endian. Every value here must match
 // NativeProtocol, NativeEventServer and GameSurface on the Java side, so change them together.
 // docs/developer/native-protocol.md describes the format, and docs/developer/in-game-drawing.md the
 // overlay surface.
@@ -12,7 +12,7 @@ namespace kraken {
 // Must match NativeEventServer.PORT on the Java side.
 inline constexpr unsigned short KRAKEN_PORT = 42069;
 
-inline constexpr uint32_t PROTOCOL_VERSION = 10;
+inline constexpr uint32_t PROTOCOL_VERSION = 11;
 inline constexpr int MAX_PLAN = 8;  // capture-plan entries per slot
 inline constexpr int CSTR_MAX = 64; // longest NUL-terminated string captured
 
@@ -225,16 +225,36 @@ inline constexpr int MAX_FRAME_MISSES = 3;
 // The anchored draw list (docs/developer/in-game-drawing.md, "The Anchored Draw List").
 // DRAW_SPRITES {u16 n, n x {u16 x, u16 y, u16 w, u16 h, w*h x u32 premultiplied BGRA}} copies
 // sprites into the atlas and bumps its version. DRAW_LIST {u16 n, n x item} replaces the items and
-// draws their sprites once the atlas version it arrived at is uploaded; an item is {u8 kind, u8 anchor, u32 npc index, i32 spawn cycle, i32 dx, i32 dy,
-// i32 lift} then its body: DRAW_TILE_AREA {u16 size x, u16 size y, u32 stroke ARGB, u32 fill ARGB,
-// u16 stroke width in 1/16 canvas pixels}, DRAW_SPRITE {u16 atlas x, y, w, h, i16 offset x, y}.
+// draws their sprites and glyphs once the atlas version it arrived at is uploaded. An item is
+// {u8 kind, anchor, body}; an anchor is {u8 kind, u8 plane, i32 id, i32 check, i32 dx, i32 dy,
+// i32 lift}: an actor's index and what tells it from a later one at that index (an NPC's creation
+// cycle, the low 32 bits of a player's address), or a world tile's x and y with its plane
+// (ANCHOR_ANY_PLANE for whatever plane the frame shows). The bodies: DRAW_TILE_AREA {u16 size x,
+// u16 size y, u32 stroke ARGB, u32 fill ARGB, u16 stroke width in 1/16 canvas pixels}, DRAW_SPRITE
+// {u16 atlas x, y, w, h, i16 offset x, y}, DRAW_PATH {u8 closed, u32 stroke, u32 fill, u16 stroke
+// width, u16 n, n x {i32 dx, i32 dy}}, DRAW_LINE {anchor, u32 colour, u16 stroke width}, DRAW_TEXT
+// {u32 colour, u8 effect, u8 effect offset in framebuffer pixels, u16 n, n x {u16 atlas x, y, w, h,
+// i16 x, y}}.
 inline constexpr uint32_t DRAW_ATLAS_SIZE = 1024; // the atlas is this many pixels square
 inline constexpr uint32_t DRAW_ATLAS_WHITE = 4;   // its top-left corner this many pixels square is white
-inline constexpr int MAX_DRAW_ITEMS = 1024;
+inline constexpr int MAX_DRAW_ITEMS = 8192;
+inline constexpr size_t MAX_DRAW_POINTS = 65536;  // path points and text glyphs a list holds at most
+inline constexpr uint16_t MAX_PATH_POINTS = 256;
+inline constexpr uint16_t MAX_TEXT_GLYPHS = 256;
 inline constexpr uint8_t DRAW_TILE_AREA = 0;
 inline constexpr uint8_t DRAW_SPRITE = 1;
-inline constexpr uint8_t ANCHOR_NPC = 0;      // the NPC's fine position
-inline constexpr uint8_t ANCHOR_NPC_TILE = 1; // the centre of the NPC's server tile
+inline constexpr uint8_t DRAW_PATH = 2;
+inline constexpr uint8_t DRAW_LINE = 3;
+inline constexpr uint8_t DRAW_TEXT = 4;
+inline constexpr uint8_t ANCHOR_NPC = 0;         // the NPC's fine position
+inline constexpr uint8_t ANCHOR_NPC_TILE = 1;    // the centre of the NPC's server tile
+inline constexpr uint8_t ANCHOR_PLAYER = 2;      // the player's fine position
+inline constexpr uint8_t ANCHOR_PLAYER_TILE = 3; // the centre of the player's server tile
+inline constexpr uint8_t ANCHOR_TILE = 4;        // the centre of a world tile
+inline constexpr uint8_t ANCHOR_ANY_PLANE = 0xff;
+inline constexpr uint8_t TEXT_EFFECT_NONE = 0;
+inline constexpr uint8_t TEXT_EFFECT_SHADOW = 1;  // a black copy down and right
+inline constexpr uint8_t TEXT_EFFECT_OUTLINE = 2; // black copies above, below, left and right
 
 // Overlay surface layout (docs/developer/in-game-drawing.md, "The Overlay Surface").
 inline constexpr uint32_t SURFACE_MAGIC = 0x31564F4B; // "KOV1"

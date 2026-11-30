@@ -11,7 +11,7 @@ import lombok.Value;
  * the same.
  *
  * <p>The API compares every loaded NPC's base type id on the tick's poll and the one after, and right after the client
- * applies an NPC update while the native hook is connected.
+ * applies an NPC update.
  */
 @Value
 public class NpcChanged {

@@ -385,7 +385,7 @@ too, so `setInvoker(null)` on a disconnect waits for a send in progress.
 
 A method returns `false` and sends nothing when any of these holds:
 
-- No connection: `isAvailable()` is false. Nothing is queued for later.
+- No connection: the hook is reconnecting. Nothing is queued for later, and `Interactions` reports `ActionResult.NOT_CONNECTED`.
 - The action isn't in the op table, or its row function isn't in the mapping.
 - A loc, item or walk has no world tile. `sceneToWorld` returns null while the map base can't be read.
 - A component op has an identifier below 1, or a sub-option below 0.

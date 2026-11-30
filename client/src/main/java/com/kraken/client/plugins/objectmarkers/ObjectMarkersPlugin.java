@@ -5,7 +5,12 @@ import com.google.inject.Provides;
 import com.kraken.api.Client;
 import com.kraken.api.GameState;
 import com.kraken.api.definition.ObjectComposition;
+import com.kraken.api.coords.WorldPoint;
+import com.kraken.api.draw.Anchor;
+import com.kraken.api.draw.DrawFont;
+import com.kraken.api.draw.DrawItem;
 import com.kraken.api.eventbus.Subscribe;
+import com.kraken.api.events.ClientTick;
 import com.kraken.api.events.DecorativeObjectDespawned;
 import com.kraken.api.events.DecorativeObjectSpawned;
 import com.kraken.api.events.GameObjectDespawned;
@@ -19,18 +24,24 @@ import com.kraken.api.highlight.HighlightCategory;
 import com.kraken.api.highlight.HighlightChannel;
 import com.kraken.api.highlight.HighlightConfig;
 import com.kraken.api.highlight.HighlightTarget;
+import com.kraken.api.scene.GameObject;
 import com.kraken.api.scene.Scene;
 import com.kraken.api.scene.TileObject;
+import com.kraken.api.scene.WorldView;
 import com.kraken.client.callback.ClientThread;
 import com.kraken.client.events.ConfigChanged;
 import com.kraken.client.plugins.Plugin;
 import com.kraken.client.plugins.PluginDescriptor;
 import com.kraken.client.plugins.config.ConfigManager;
-import com.kraken.client.ui.overlay.OverlayManager;
+import com.kraken.client.ui.overlay.WorldLayer;
+import com.kraken.client.ui.overlay.WorldOverlays;
 import lombok.Getter;
 
+import java.awt.Color;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -38,15 +49,15 @@ import java.util.Set;
 /**
  * The scene example plugin: marks the objects whose names or ids are listed in its settings. Kraken has no right-click
  * menus, so the settings choose the objects instead. The outlines are the game's own highlights, on an object
- * {@link HighlightChannel} the plugin holds while it runs; the names, and the tile outlines while the native hook isn't
- * connected, come from its overlay. Its state and threading:
+ * {@link HighlightChannel} the plugin holds while it runs; the names go to a {@link WorldLayer} every client tick. Its
+ * state and threading:
  *
  * <ul>
  *   <li>objects are learnt from the spawn events, which also fire for every object of a newly loaded scene, and
  *       forgotten on their despawn events or when the scene starts {@code LOADING};
- *   <li>{@link #marked} is a plain set, because the events, the {@link ClientThread} tasks and the overlay's
- *       {@code render} all run on the client thread; {@code startUp}, {@code shutDown} and {@code onConfigChanged}
- *       run on the EDT and hand their changes to the client thread.
+ *   <li>{@link #marked} is a plain set, because the events and the {@link ClientThread} tasks all run on the client
+ *       thread; {@code startUp}, {@code shutDown} and {@code onConfigChanged} run on the EDT and hand their changes
+ *       to the client thread.
  * </ul>
  *
  * <p>Started mid-session, it reads the scene once with {@link Scene#getTileObjects()}, since the spawn events only
@@ -61,6 +72,8 @@ import java.util.Set;
 )
 public class ObjectMarkersPlugin extends Plugin {
 
+    private static final int LOCAL_HALF_TILE = 64;
+
     @Inject
     private Client client;
 
@@ -68,10 +81,7 @@ public class ObjectMarkersPlugin extends Plugin {
     private ObjectMarkersConfig config;
 
     @Inject
-    private OverlayManager overlayManager;
-
-    @Inject
-    private ObjectMarkersOverlay overlay;
+    private WorldOverlays worldOverlays;
 
     @Inject
     private ClientThread clientThread;
@@ -88,7 +98,7 @@ public class ObjectMarkersPlugin extends Plugin {
     private final Map<Integer, Boolean> listed = new HashMap<>();
 
     /**
-     * Each marked object id's name, for the overlay. Client thread only.
+     * Each marked object id's name, for the names drawn on them. Client thread only.
      */
     private final Map<Integer, String> names = new HashMap<>();
 
@@ -98,6 +108,11 @@ public class ObjectMarkersPlugin extends Plugin {
      * The game's highlight channel the outlines are drawn on, held from {@code startUp} to {@code shutDown}.
      */
     private volatile HighlightChannel channel;
+
+    /**
+     * The names drawn on the scene, held from {@code startUp} to {@code shutDown}.
+     */
+    private volatile WorldLayer worldLayer;
 
     @Provides
     ObjectMarkersConfig provideConfig(ConfigManager configManager) {
@@ -110,13 +125,17 @@ public class ObjectMarkersPlugin extends Plugin {
         HighlightChannel taken = client.getHighlights().channel(HighlightCategory.LOC);
         taken.configure(style());
         channel = taken;
-        overlayManager.add(overlay);
+        worldLayer = worldOverlays.createLayer();
         clientThread.invoke(this::rebuild);
     }
 
     @Override
     protected void shutDown() {
-        overlayManager.remove(overlay);
+        WorldLayer layer = worldLayer;
+        worldLayer = null;
+        if (layer != null) {
+            layer.close();
+        }
         HighlightChannel held = channel;
         channel = null;
         if (held != null) {
@@ -128,13 +147,45 @@ public class ObjectMarkersPlugin extends Plugin {
         });
     }
 
+    @Subscribe
+    public void onClientTick(ClientTick event) {
+        WorldLayer layer = worldLayer;
+        if (layer == null) {
+            return;
+        }
+        WorldView view = client.getTopLevelWorldView();
+        if (view == null || marked.isEmpty() || !config.showNames()) {
+            layer.clear();
+            return;
+        }
+        int plane = view.getPlane();
+        Color colour = new Color(config.colour().getRGB() | 0xff000000, true);
+        DrawFont font = layer.font();
+        List<DrawItem> items = new ArrayList<>();
+        for (TileObject object : marked) {
+            String name = object.getPlane() == plane ? nameOf(object) : "";
+            if (!name.isEmpty()) {
+                items.add(DrawItem.Text.label(centre(object), name, font, colour));
+            }
+        }
+        layer.set(items);
+    }
+
     /**
-     * Whether the game draws the outlines now, so the overlay only adds the names.
+     * Where a marked object's name goes: the centre of the tiles it covers.
      *
-     * @return true while the native hook is connected
+     * @param object the object
+     * @return the anchor
      */
-    boolean isDrawnInGame() {
-        return client.getHighlights().isAvailable();
+    static Anchor centre(TileObject object) {
+        int sizeX = 1;
+        int sizeY = 1;
+        if (object instanceof GameObject game) {
+            sizeX = Math.max(1, Math.min(game.sizeX(), DrawItem.TileArea.MAX_SIZE));
+            sizeY = Math.max(1, Math.min(game.sizeY(), DrawItem.TileArea.MAX_SIZE));
+        }
+        WorldPoint southWest = object.getTile().getWorldLocation();
+        return Anchor.tile(southWest).offset((sizeX - 1) * LOCAL_HALF_TILE, (sizeY - 1) * LOCAL_HALF_TILE);
     }
 
     @Subscribe
