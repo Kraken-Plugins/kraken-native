@@ -157,8 +157,10 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   under `com.kraken.client.plugins` (one package each); `SideloadedPlugins` loads those in the jars in
   `~/.kraken-native/sideloaded-plugins`, a parent-first class loader per jar, newest jar first (tests compile their
   jars with `javax.tools`). `PluginManager` gives each plugin a child of the session injector, and starts/stops
-  them on the EDT via `@Named("edt")` (tests pass `Runnable::run`). On/off state: config group `kraken`, key = the
-  lower-cased simple class name. Tests build the session injector from `new GameSession(memory, mapping, bus)`.
+  them on the EDT via `@Named("edt")` (tests pass `Runnable::run`). On/off state: config group `kraken`, key =
+  `PluginSource.keyName` lower-cased (simple class name for the client's own classes, full name for sideloaded and
+  `--plugin` ones; overlay placements likewise). Tests build the session injector from `new GameSession(memory,
+  mapping, bus)`.
 - Config (`plugins.config`): `ConfigManager.getConfig` proxies a `@ConfigGroup` interface, changes post
   `events.ConfigChanged`, `ui.ConfigPanel` builds the page (supported types listed on `ConfigManager`). Dynamic items:
   `@ShowIf(key, values)` (`ConfigManager.isShown`), `@Suggestions` (filled via `events.ConfigSuggestionsRequested` →

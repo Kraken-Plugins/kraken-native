@@ -58,7 +58,8 @@ import java.util.logging.Level;
  *       {@link PluginChanged}.
  *       A plugin whose {@code startUp} throws is logged, marked failed ({@link #getFailure}) and switched off.
  *   <li><b>Enabled state</b> is kept in config group {@value #CONFIG_GROUP}, under the plugin class's simple name
- *       lower-cased.
+ *       lower-cased for a built-in plugin, and under its full name lower-cased for a plugin from outside the client
+ *       ({@link PluginSource#keyName}).
  *   <li><b>Conflicts.</b> Turning a plugin on turns off the plugins it {@linkplain #conflictsForPlugin conflicts} with.
  * </ul>
  *
@@ -500,8 +501,15 @@ public class PluginManager {
         return plugin.getClass().getAnnotation(PluginDescriptor.class);
     }
 
+    /**
+     * The key a plugin's on/off state is kept under in group {@value #CONFIG_GROUP}.
+     *
+     * @param plugin the plugin
+     * @return its {@link PluginSource#keyName key name} in lower case: the simple class name for a built-in plugin, the
+     *         full class name for one from outside the client
+     */
     private static String configKey(Plugin plugin) {
-        return plugin.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        return PluginSource.keyName(plugin.getClass()).toLowerCase(Locale.ROOT);
     }
 
     private static Set<String> conflictNames(Plugin plugin) {

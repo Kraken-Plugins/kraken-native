@@ -69,6 +69,10 @@ How the folder is loaded:
 * When two jars hold the same plugin class, it's loaded from the jar modified most recently, so a new build dropped
   next to an old one wins.
 * Kraken keeps a jar open while it runs, so Windows won't let you replace or delete it until Kraken is closed.
+* In the Plugins tab a sideloaded plugin has an orange box after its name; hover over it for the jar's name.
+* Its on/off state and its overlays' places are saved under its full class name, such as
+  `kraken.com.example.myplugin`, so they never mix with a built-in plugin's of the same simple name. The full name
+  stays the same if you later run the plugin with `--plugin` instead.
 * Build against the version of Kraken that will run the jar. The installed app carries only the parts of Java that
   Kraken uses itself, so a plugin that needs another Java module fails to load there.
 
@@ -422,7 +426,8 @@ class CountOverlay extends OverlayPanel {
 | `setPriority` | `Overlay.PRIORITY_LOW` to `PRIORITY_HIGHEST`. Higher sits nearer its corner, or on top for `DYNAMIC` |
 | `setMovable`, `setResizable` | Whether Alt-drag can move or resize it. Panels are both |
 
-Each overlay's placement is saved under its class name, so give your overlays distinct names.
+Each overlay's placement is saved under its class name, so give your overlays distinct names. For a plugin that doesn't
+come with Kraken (sideloaded, or given with `--plugin`), that's the full class name, package included.
 
 An overlay at `DYNAMIC` can also draw on things in the scene by projecting them to the canvas
 (`npc.getCanvasTilePoly()`, `Perspective.localToCanvas(client, localPoint, plane)`, `OverlayUtil.renderPolygon`).
@@ -527,4 +532,4 @@ Most of RuneLite's plugin API carries over, under `com.kraken` package names. Th
 | A setting the client can't back | Keep it and mark it `@Unsupported("reason")`; the settings page greys it out |
 | `ItemManager`, `SpriteManager`, info boxes, `Notifier`, `ClientToolbar` | Not available yet |
 | Minimap and clickbox helpers, actor hulls | Not available yet |
-| Plugin on/off key | `kraken.<class name in lower case>`, such as `kraken.tickcounterplugin` |
+| Plugin on/off key | `kraken.<class name in lower case>`, such as `kraken.tickcounterplugin` for a built-in plugin. A sideloaded or `--plugin` plugin uses its full class name, such as `kraken.com.example.myplugin` |

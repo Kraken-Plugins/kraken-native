@@ -347,8 +347,17 @@ posts them there. The bus itself runs each handler on the thread that calls `pos
 
 ### Enabled State and Conflicts
 
-The on/off state is a setting in the `kraken` group, under the key `kraken.<lower-cased simple class name>`, so
-`TickCounterPlugin` is `kraken.tickcounterplugin`. Without a stored value, `enabledByDefault` decides.
+The on/off state is a setting in the `kraken` group, under the plugin's `PluginSource.keyName` in lower case. For a
+built-in plugin that's the simple class name, so `TickCounterPlugin` is `kraken.tickcounterplugin`. For a plugin from
+outside the client (sideloaded, or given with `--plugin`) it's the full class name, such as
+`kraken.com.example.myplugin`, so it can't share a switch with a built-in plugin or another outside plugin of the same
+simple name. Without a stored value, `enabledByDefault` decides.
+
+`PluginSource.of(class)` works the source out from the class alone: `SIDELOADED` if its class loader is a sideloaded
+jar's (`SideloadedPlugins.jarOf` names the jar), `BUILT_IN` if it's in a `com.kraken.client` package, `CLASS_PATH`
+otherwise. So a test's nested fake plugins under `com.kraken.client.plugins` count as built in, and nothing that loads
+plugins has to say where they came from. `Plugin.getSource()` returns it, and the Plugins page marks plugins that
+aren't built in.
 `setPluginEnabled` stores the flag and clears the flag of any plugin it conflicts with. It doesn't start or stop anything.
 `startPlugin` and `stopPlugin` act on the running state.
 
@@ -724,8 +733,9 @@ stack, each placed by the size it drew at last frame. An overlay that skipped fr
 An overlay that throws is logged once, until it draws again, and the others still draw.
 
 `OverlayManager` saves each user placement in the `overlays` group as `<name>_preferredLocation` and
-`<name>_preferredSize`. The name is the overlay's simple class name, so two overlay classes with the same simple name
-share a placement.
+`<name>_preferredSize`. The name is `Overlay.getName()`, which defaults to `PluginSource.keyName`: the simple class
+name for the client's own overlays, the full class name for those of a plugin from outside the client. Two built-in
+overlay classes with the same simple name share a placement; an outside plugin's overlay can't share one with them.
 
 ### Editing
 

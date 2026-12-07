@@ -113,13 +113,13 @@ public final class SideloadedPlugins {
     private static List<Class<?>> loadJar(Path jar, Map<String, Path> taken) {
         String name = jar.getFileName().toString();
         List<String> pluginNames;
-        URLClassLoader loader;
+        JarLoader loader;
         try (ScanResult scan = new ClassGraph().overrideClasspath(jar.toString()).enableAnnotationInfo().scan()) {
             pluginNames = scan.getClassesWithAnnotation(PluginDescriptor.class.getName()).stream()
                     .filter(info -> !info.isInnerClass())
                     .map(ClassInfo::getName)
                     .toList();
-            loader = new URLClassLoader(name, new URL[]{jar.toUri().toURL()}, SideloadedPlugins.class.getClassLoader());
+            loader = new JarLoader(jar);
         } catch (MalformedURLException | RuntimeException e) {
             log.log(Level.WARNING, "Can't read sideloaded jar " + name, e);
             return List.of();
@@ -163,6 +163,16 @@ public final class SideloadedPlugins {
         return classes;
     }
 
+    /**
+     * The sideloaded jar a class was loaded from.
+     *
+     * @param type the class
+     * @return the jar, or null if the class isn't from a sideloaded jar
+     */
+    public static Path jarOf(Class<?> type) {
+        return type.getClassLoader() instanceof JarLoader loader ? loader.jar : null;
+    }
+
     private static void close(URLClassLoader loader, String name) {
         try {
             loader.close();
@@ -178,5 +188,29 @@ public final class SideloadedPlugins {
      * @param modified when it was last modified
      */
     private record Jar(Path path, FileTime modified) {
+    }
+
+    /**
+     * The class loader of one jar, named after the jar's file, whose parent is the client's class loader.
+     */
+    private static final class JarLoader extends URLClassLoader {
+
+        static {
+            registerAsParallelCapable();
+        }
+
+        private final Path jar;
+
+        /**
+         * Creates the class loader.
+         *
+         * @param jar the jar its classes come from
+         * @throws MalformedURLException if the jar's path can't be made a URL
+         */
+        JarLoader(Path jar) throws MalformedURLException {
+            super(jar.getFileName().toString(), new URL[]{jar.toUri().toURL()},
+                    SideloadedPlugins.class.getClassLoader());
+            this.jar = jar;
+        }
     }
 }

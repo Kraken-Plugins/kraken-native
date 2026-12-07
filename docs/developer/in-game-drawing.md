@@ -483,7 +483,8 @@ again.
 
 Placements the user sets are saved by `OverlayManager.saveOverlay` in the `overlays` settings group, as
 `<name>_preferredLocation` and `<name>_preferredSize`. `add` reads them back. `Overlay.getName()` defaults to the class's
-simple name, so two overlays of one class share a saved placement.
+simple name (its full name for an overlay of a plugin from outside the client), so two overlays of one class share a
+saved placement.
 
 ### The Overlay Surface
 

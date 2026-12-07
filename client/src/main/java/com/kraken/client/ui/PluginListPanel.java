@@ -6,6 +6,8 @@ import com.kraken.api.eventbus.EventBus;
 import com.kraken.client.plugins.Plugin;
 import com.kraken.client.plugins.PluginDescriptor;
 import com.kraken.client.plugins.PluginManager;
+import com.kraken.client.plugins.PluginSource;
+import com.kraken.client.plugins.SideloadedPlugins;
 import com.kraken.client.plugins.config.Config;
 import com.kraken.client.plugins.config.ConfigManager;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignA;
@@ -171,11 +173,13 @@ public final class PluginListPanel extends JPanel {
     }
 
     /**
-     * One plugin: its name, a "failed" marker when it failed to start, and its switch.
+     * One plugin: its name, a mark for a plugin from outside the client, a "failed" marker when it failed to start, and
+     * its switch.
      */
     private final class Row extends JPanel {
         private final Plugin plugin;
         private final String description;
+        private final String origin;
         private final String searchText;
         private final JLabel failed = new JLabel("failed", FontIcon.of(MaterialDesignA.ALERT_CIRCLE_OUTLINE, 14,
                 Theme.ERROR), SwingConstants.LEFT);
@@ -188,8 +192,9 @@ public final class PluginListPanel extends JPanel {
             this.plugin = plugin;
             PluginDescriptor descriptor = plugin.getClass().getAnnotation(PluginDescriptor.class);
             this.description = descriptor.description();
-            this.searchText = (plugin.getName() + " " + description + " " + String.join(" ", descriptor.tags()))
-                    .toLowerCase(Locale.ROOT);
+            this.origin = origin(plugin);
+            this.searchText = (plugin.getName() + " " + description + " " + String.join(" ", descriptor.tags())
+                    + (origin != null ? " " + origin : "")).toLowerCase(Locale.ROOT);
             setBorder(new EmptyBorder(2, 4, 2, 0));
             setAlignmentX(LEFT_ALIGNMENT);
 
@@ -199,6 +204,14 @@ public final class PluginListPanel extends JPanel {
             failed.setIconTextGap(3);
             Box labels = Box.createHorizontalBox();
             labels.add(name);
+            if (origin != null) {
+                JLabel mark = new JLabel(plugin.getSource() == PluginSource.SIDELOADED
+                        ? FontIcon.of(MaterialDesignP.PACKAGE_VARIANT_CLOSED, 14, Theme.WARNING)
+                        : FontIcon.of(MaterialDesignC.CODE_BRACES, 14, Theme.LIGHT));
+                mark.setToolTipText(origin);
+                labels.add(Box.createHorizontalStrut(6));
+                labels.add(mark);
+            }
             labels.add(Box.createHorizontalStrut(8));
             labels.add(failed);
 
@@ -244,6 +257,9 @@ public final class PluginListPanel extends JPanel {
             Throwable failure = manager.getFailure(plugin);
             failed.setVisible(failure != null);
             String tip = "<html>" + Theme.escape(description.isEmpty() ? plugin.getName() : description);
+            if (origin != null) {
+                tip += "<br><font color='" + Theme.hex(Theme.LIGHT) + "'>" + Theme.escape(origin) + "</font>";
+            }
             if (failure != null) {
                 tip += "<br><font color='" + Theme.hex(Theme.ERROR) + "'>" + (loadable ? "Failed to start: "
                         : "Failed to load: ") + Theme.escape(message(failure)) + "</font><br>See the console.";
@@ -274,6 +290,20 @@ public final class PluginListPanel extends JPanel {
                             + ".\nTurn " + (conflicts.size() == 1 ? "it" : "them") + " off?", "Plugin conflict",
                     JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
             return answer == JOptionPane.OK_OPTION;
+        }
+
+        /**
+         * Where a plugin from outside the client came from, for its row.
+         *
+         * @param plugin the plugin
+         * @return the sideloaded jar or the class path, or null for a built-in plugin
+         */
+        private static String origin(Plugin plugin) {
+            return switch (plugin.getSource()) {
+                case SIDELOADED -> "Sideloaded from " + SideloadedPlugins.jarOf(plugin.getClass()).getFileName();
+                case CLASS_PATH -> "Loaded from the class path (--plugin)";
+                case BUILT_IN -> null;
+            };
         }
 
         private static String message(Throwable failure) {

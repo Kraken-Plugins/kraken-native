@@ -1,6 +1,7 @@
 package com.kraken.client.ui.overlay;
 
 import com.kraken.client.plugins.Plugin;
+import com.kraken.client.plugins.PluginSource;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -143,11 +144,12 @@ public abstract class Overlay implements LayoutableRenderableEntity {
     }
 
     /**
-     * The overlay's name, for the log.
+     * The overlay's name: what the log calls it, and where {@link OverlayManager} saves its place.
      *
-     * @return the class's simple name
+     * @return the class's {@link PluginSource#keyName key name}: its simple name for the client's own overlays, its
+     *         full name for the overlays of a plugin from outside the client
      */
     public String getName() {
-        return getClass().getSimpleName();
+        return PluginSource.keyName(getClass());
     }
 }

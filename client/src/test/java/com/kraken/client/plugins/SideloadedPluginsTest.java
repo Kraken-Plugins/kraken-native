@@ -8,6 +8,8 @@ import com.kraken.client.AttachedGame;
 import com.kraken.client.KrakenConfig;
 import com.kraken.client.SessionModule;
 import com.kraken.client.plugins.config.ConfigManager;
+import com.kraken.client.ui.overlay.Overlay;
+import com.kraken.client.ui.overlay.OverlayManager;
 import com.kraken.client.worldhopper.WorldHopperConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,10 +17,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.ToolProvider;
+import java.awt.Point;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,7 +38,9 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,6 +108,7 @@ public class SideloadedPluginsTest {
     private final List<Class<?>> sideloaded = new ArrayList<>();
     private ScheduledExecutorService scheduler;
     private EventBus bus;
+    private ConfigManager config;
     private Injector parent;
     private PluginManager manager;
 
@@ -143,7 +150,7 @@ public class SideloadedPluginsTest {
         folder = dir.resolve("sideloaded-plugins");
         scheduler = Executors.newSingleThreadScheduledExecutor();
         bus = new EventBus();
-        ConfigManager config = new ConfigManager(dir.resolve("settings.properties"), scheduler, bus);
+        config = new ConfigManager(dir.resolve("settings.properties"), scheduler, bus);
         Injector root = Guice.createInjector(binder -> {
             binder.bind(EventBus.class).toInstance(bus);
             binder.bind(ConfigManager.class).toInstance(config);
@@ -227,6 +234,10 @@ public class SideloadedPluginsTest {
 
     private static List<String> names(List<Class<?>> classes) {
         return classes.stream().map(Class::getName).toList();
+    }
+
+    private Plugin plugin(String name) {
+        return manager.getPlugins().stream().filter(p -> p.getName().equals(name)).findFirst().orElseThrow();
     }
 
     @Test
@@ -389,6 +400,93 @@ public class SideloadedPluginsTest {
 
         assertEquals(List.of("com.example.hello.HelloPlugin"), names(load()),
                 "its superclass is in another jar, which its class loader can't see");
+    }
+
+    @Test
+    void aSideloadedPluginNamesItsJarAndKeepsItsSwitchUnderItsFullName() throws IOException {
+        Path jar = helloJar();
+        manager.loadPlugins(parent, load());
+        Plugin hello = plugin("Hello");
+        assertEquals(PluginSource.SIDELOADED, hello.getSource());
+        assertEquals(jar, SideloadedPlugins.jarOf(hello.getClass()));
+
+        manager.setPluginEnabled(hello, false);
+        config.flush();
+        assertTrue(Files.readString(dir.resolve("settings.properties"))
+                .contains("kraken.com.example.hello.helloplugin=false"));
+    }
+
+    @Test
+    void aSideloadedPluginWithABuiltInPluginsSimpleNameHasASwitchOfItsOwn() throws IOException {
+        jar("tick.jar", Map.of("com.example.tick.TickCounterPlugin", """
+                package com.example.tick;
+
+                @com.kraken.client.plugins.PluginDescriptor(name = "Another tick counter", enabledByDefault = false)
+                public class TickCounterPlugin extends com.kraken.client.plugins.Plugin {
+                }
+                """));
+        manager.loadCorePlugins(parent);
+        manager.loadPlugins(parent, load());
+        Plugin builtIn = plugin("Tick Counter");
+        Plugin sideloaded = plugin("Another tick counter");
+        assertEquals(PluginSource.BUILT_IN, builtIn.getSource());
+
+        manager.setPluginEnabled(sideloaded, true);
+        assertTrue(manager.isPluginEnabled(sideloaded));
+        assertFalse(manager.isPluginEnabled(builtIn), "the built-in one keeps its own switch");
+    }
+
+    @Test
+    void aSideloadedPluginsOverlaysAreSavedUnderTheirFullNames() throws Exception {
+        jar("count.jar", Map.of(
+                "com.example.count.CountPlugin", """
+                        package com.example.count;
+
+                        @com.kraken.client.plugins.PluginDescriptor(name = "Count")
+                        public class CountPlugin extends com.kraken.client.plugins.Plugin {
+                        }
+                        """,
+                "com.example.count.CountOverlay", """
+                        package com.example.count;
+
+                        public class CountOverlay extends com.kraken.client.ui.overlay.Overlay {
+                            @Override
+                            public java.awt.Dimension render(java.awt.Graphics2D graphics) {
+                                return null;
+                            }
+                        }
+                        """));
+        Class<?> plugin = load().get(0);
+        Overlay overlay = (Overlay) plugin.getClassLoader().loadClass("com.example.count.CountOverlay")
+                .getDeclaredConstructor().newInstance();
+        assertEquals("com.example.count.CountOverlay", overlay.getName());
+
+        OverlayManager overlays = new OverlayManager(config);
+        overlays.add(overlay);
+        overlay.setPreferredLocation(new Point(40, 60));
+        overlays.saveOverlay(overlay);
+        assertEquals("40:60", config.getConfiguration(OverlayManager.CONFIG_GROUP,
+                "com.example.count.CountOverlay_preferredLocation"));
+        assertNull(config.getConfiguration(OverlayManager.CONFIG_GROUP, "CountOverlay_preferredLocation"));
+    }
+
+    @Test
+    void theClientsOwnClassesAreBuiltInAndOthersOnTheClassPathAreNot() throws IOException {
+        assertEquals(PluginSource.BUILT_IN, PluginSource.of(PluginManager.class));
+        assertEquals("PluginManager", PluginSource.keyName(PluginManager.class));
+
+        Path jar = helloJar();
+        try (URLClassLoader plain = new URLClassLoader(new URL[]{jar.toUri().toURL()},
+                SideloadedPlugins.class.getClassLoader())) {
+            Class<?> hello = Class.forName("com.example.hello.HelloPlugin", false, plain);
+            Class<?> nested = Class.forName("com.example.hello.HelloPlugin$NestedPlugin", false, plain);
+            assertEquals(PluginSource.CLASS_PATH, PluginSource.of(hello), "as for a --plugin class");
+            assertNull(SideloadedPlugins.jarOf(hello));
+            assertEquals("com.example.hello.HelloPlugin", PluginSource.keyName(hello));
+            assertEquals("com.example.hello.HelloPlugin$NestedPlugin", PluginSource.keyName(nested));
+        } catch (ClassNotFoundException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test

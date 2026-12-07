@@ -153,6 +153,8 @@ the folder Kraken keeps its settings in.
 Type in the search box to filter by name, description or tag. Each row has:
 
 * a switch to turn the plugin on or off, which is remembered for the next launch;
+* after the name of a plugin that doesn't come with Kraken, an orange box if it was sideloaded from a jar, or grey
+  braces if it was given with `--plugin`. Hover over it to see where it came from, such as the jar's name;
 * a cog, for plugins with settings, that opens the plugin's settings page;
 * a red **failed** label if the plugin couldn't start. Hover over it for the reason, and see the console for the
   details. A plugin that fails to start is switched off.

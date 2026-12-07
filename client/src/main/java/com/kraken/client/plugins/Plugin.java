@@ -82,4 +82,14 @@ public abstract class Plugin implements Module {
     public String getName() {
         return getClass().getAnnotation(PluginDescriptor.class).name();
     }
+
+    /**
+     * Where the plugin comes from: built into the client, put on its class path with {@code --plugin}, or sideloaded
+     * from a jar.
+     *
+     * @return the source
+     */
+    public final PluginSource getSource() {
+        return PluginSource.of(getClass());
+    }
 }
