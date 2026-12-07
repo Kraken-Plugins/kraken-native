@@ -34,7 +34,9 @@ import java.util.Set;
 import java.util.function.IntFunction;
 
 /**
- * The wire format between {@link NativeEventServer} and {@code kraken_hook.dll} (protocol v11, little-endian). Java
+ * The wire format between {@link NativeEventServer} and {@code kraken_hook.dll} (protocol v12, little-endian). Before
+ * it injects the DLL, Java publishes the loopback port it listens on in a file mapping named for the game's process
+ * ({@link #portMappingName}, holding {@link #portBlock}), which the DLL reads before it connects. Java
  * sends one handshake naming the raise functions to hook, their event ids and a capture plan per slot, then the
  * functions the drawing needs, then the script runtime's functions and layout, the minimenu's functions and layout,
  * the game window's procedure, where the entities and their visibility flags are, the interface store's layout, the
@@ -50,9 +52,24 @@ import java.util.function.IntFunction;
 final class NativeProtocol {
 
     /**
-     * Handshake magic: identifies protocol v11.
+     * Handshake magic: identifies the handshake's format, the same since protocol v11.
      */
     static final byte[] MAGIC = {'K', 'R', 'K', 'B'};
+
+    /**
+     * The start of the name of the file mapping Java publishes its port in; the game's process id follows, in decimal.
+     */
+    static final String PORT_MAPPING_PREFIX = "Local\\KrakenHookPort-";
+
+    /**
+     * The port block's magic, {@code "KRKP"} read as a little-endian u32.
+     */
+    static final int PORT_MAGIC = 0x504B524B;
+
+    /**
+     * The port block's size: {@code {u32 PORT_MAGIC, u32 port}}.
+     */
+    static final int PORT_BLOCK_SIZE = 8;
 
     /**
      * Capture-plan ops: how the DLL reads the argument register a plan entry names.
@@ -1388,6 +1405,34 @@ final class NativeProtocol {
             buf.put(data);
         }
         return buf.array();
+    }
+
+    /**
+     * The name of the file mapping the port for one game is published in. The DLL builds the same name from its own
+     * process id, so each game finds the Kraken that injected it.
+     *
+     * @param pid the game's process id
+     * @return the mapping's name
+     */
+    static String portMappingName(long pid) {
+        return PORT_MAPPING_PREFIX + pid;
+    }
+
+    /**
+     * The port block the DLL reads before it connects: {@code {u32 PORT_MAGIC, u32 port}}.
+     *
+     * @param port the loopback port Java listens on
+     * @return the block's bytes
+     * @throws IllegalArgumentException if the port isn't 1 to 65535
+     */
+    static byte[] portBlock(int port) {
+        if (port < 1 || port > 0xFFFF) {
+            throw new IllegalArgumentException("Not a port: " + port);
+        }
+        return ByteBuffer.allocate(PORT_BLOCK_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(PORT_MAGIC)
+                .putInt(port)
+                .array();
     }
 
     /**

@@ -28,7 +28,7 @@ flowchart LR
     CL --> API
     API -- "ReadProcessMemory" --> MEM
     CL -- "starts and embeds" --> GAME
-    NES -- "injects, then TCP 127.0.0.1:42069" --> DLL
+    NES -- "injects, then TCP 127.0.0.1 on a port of its own" --> DLL
     DLL -- "hooks and calls" --> MEM
 ```
 

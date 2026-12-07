@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,7 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The {@link ConfigManager}: the settings file (values survive a restart; writes are delayed and atomic), config
+ * The {@link ConfigManager}: the settings file (values survive a restart; writes are delayed and atomic; several
+ * Krakens on one file each write only their own changes, under a lock file, and lose none of each other's), config
  * proxies (defaults, stored values of each type, setters), {@link ConfigChanged}, descriptors, and what the settings
  * page shows by the {@link ShowIf} conditions.
  */
@@ -288,9 +291,185 @@ class ConfigManagerTest {
         manager.setConfiguration("kraken", "a", "2");
         manager.flush();
         try (Stream<Path> files = Files.list(file.getParent())) {
-            assertEquals(1, files.count());
+            assertEquals(Set.of("settings.properties", "settings.properties.lock"),
+                    files.map(path -> path.getFileName().toString()).collect(Collectors.toSet()));
         }
         assertTrue(Files.readString(file).contains("kraken.a=2"));
+    }
+
+    @Test
+    void aSecondKrakenKeepsTheFirstsChanges() {
+        manager.setConfiguration("kraken", "shared", "old");
+        manager.flush();
+        ConfigManager first = newManager();
+        ConfigManager second = newManager();
+
+        first.setConfiguration("npchighlight", "names", "Goblin");
+        first.setConfiguration("kraken", "shared", "first");
+        first.flush();
+        second.setConfiguration("kraken", "windowBounds", "0:0:800:600");
+        second.flush();
+
+        ConfigManager next = newManager();
+        assertEquals("Goblin", next.getConfiguration("npchighlight", "names"));
+        assertEquals("first", next.getConfiguration("kraken", "shared"),
+                "the second Kraken never changed it, so it never writes its old value back");
+        assertEquals("0:0:800:600", next.getConfiguration("kraken", "windowBounds"));
+        assertEquals("old", second.getConfiguration("kraken", "shared"), "a running Kraken keeps what it loaded");
+    }
+
+    @Test
+    void removalsAreMergedLikeChanges() {
+        manager.setConfiguration("kraken", "a", "1");
+        manager.setConfiguration("kraken", "b", "1");
+        manager.flush();
+        ConfigManager first = newManager();
+        ConfigManager second = newManager();
+
+        first.unsetConfiguration("kraken", "a");
+        first.flush();
+        second.setConfiguration("kraken", "b", "2");
+        second.flush();
+
+        ConfigManager next = newManager();
+        assertNull(next.getConfiguration("kraken", "a"));
+        assertEquals("2", next.getConfiguration("kraken", "b"));
+    }
+
+    @Test
+    void theLastChangeToASettingWins() {
+        ConfigManager first = newManager();
+        ConfigManager second = newManager();
+
+        first.setConfiguration("kraken", "a", "1");
+        first.flush();
+        second.setConfiguration("kraken", "a", "2");
+        second.flush();
+        assertEquals("2", newManager().getConfiguration("kraken", "a"));
+
+        first.setConfiguration("kraken", "a", "3");
+        first.flush();
+        assertEquals("3", newManager().getConfiguration("kraken", "a"));
+    }
+
+    @Test
+    void aFailedWriteKeepsTheChangeForTheNextOne() throws IOException {
+        // A folder with something in it where the settings file goes can't be replaced by a file
+        Path blocker = Files.createDirectories(file.resolve("blocker"));
+        manager.setConfiguration("kraken", "a", "1");
+        manager.flush();
+        assertTrue(Files.isDirectory(file), "the write failed");
+
+        Files.delete(blocker);
+        Files.delete(file);
+        manager.flush();
+        assertEquals("1", newManager().getConfiguration("kraken", "a"));
+    }
+
+    @Test
+    void twoProcessesWritingAtOnceLoseNothing() throws Exception {
+        int count = 150;
+        Path go = dir.resolve("go");
+        Process first = startWriter("first", count, go);
+        Process second = startWriter("second", count, go);
+        try {
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (!(Files.exists(ready("first")) && Files.exists(ready("second")))) {
+                assertTrue(System.currentTimeMillis() < deadline, "the writers didn't start");
+                Thread.sleep(10);
+            }
+            Files.createFile(go);
+            assertTrue(first.waitFor(60, TimeUnit.SECONDS) && second.waitFor(60, TimeUnit.SECONDS),
+                    "the writers didn't finish");
+        } finally {
+            first.destroyForcibly();
+            second.destroyForcibly();
+        }
+        assertEquals(0, first.exitValue(), () -> output("first"));
+        assertEquals(0, second.exitValue(), () -> output("second"));
+
+        ConfigManager next = newManager();
+        for (int i = 0; i < count; i++) {
+            assertEquals(String.valueOf(i), next.getConfiguration("first", "key" + i), "first.key" + i);
+            assertEquals(String.valueOf(i), next.getConfiguration("second", "key" + i), "second.key" + i);
+        }
+    }
+
+    /**
+     * The file a writer makes once it has loaded the settings and waits for the go file.
+     *
+     * @param group the writer's group
+     * @return the file
+     */
+    private Path ready(String group) {
+        return dir.resolve(group + ".ready");
+    }
+
+    /**
+     * Starts a JVM that runs {@link SettingsWriter} on this test's settings file.
+     *
+     * @param group the group its keys go in
+     * @param count how many keys it writes
+     * @param go    the file it waits for before writing
+     * @return the process
+     * @throws IOException if it can't start
+     */
+    private Process startWriter(String group, int count, Path go) throws IOException {
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        return new ProcessBuilder(java.toString(), "-cp", System.getProperty("java.class.path"),
+                SettingsWriter.class.getName(), file.toString(), group, String.valueOf(count), go.toString(),
+                ready(group).toString())
+                .redirectErrorStream(true)
+                .redirectOutput(dir.resolve(group + ".log").toFile())
+                .start();
+    }
+
+    /**
+     * What a writer process printed, for a failure message.
+     *
+     * @param group the writer's group
+     * @return its output
+     */
+    private String output(String group) {
+        try {
+            return Files.readString(dir.resolve(group + ".log"));
+        } catch (IOException e) {
+            return "no output: " + e;
+        }
+    }
+
+    /**
+     * A second Kraken in its own process: it loads the settings, makes its ready file, and once the go file appears
+     * sets {@code <group>.key<i> = i} for each {@code i} below the count, writing each change at once.
+     */
+    static final class SettingsWriter {
+
+        /**
+         * Runs the writer.
+         *
+         * @param args the settings file, the group, the count, the go file and the ready file
+         * @throws IOException          if the ready file can't be made
+         * @throws InterruptedException if interrupted while waiting for the go file
+         */
+        public static void main(String[] args) throws IOException, InterruptedException {
+            Path settings = Path.of(args[0]);
+            int count = Integer.parseInt(args[2]);
+            Path go = Path.of(args[3]);
+            ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+            try {
+                ConfigManager writer = new ConfigManager(settings, scheduler, new EventBus());
+                Files.createFile(Path.of(args[4]));
+                while (!Files.exists(go)) {
+                    Thread.sleep(5);
+                }
+                for (int i = 0; i < count; i++) {
+                    writer.setConfiguration(args[1], "key" + i, String.valueOf(i));
+                    writer.flush();
+                }
+            } finally {
+                scheduler.shutdownNow();
+            }
+        }
     }
 
     @Test

@@ -1,12 +1,17 @@
 # The Native Protocol
 
-The Kraken client and `kraken_hook.dll` talk over one TCP connection on the loopback interface, using protocol v11.
+The Kraken client and `kraken_hook.dll` talk over one TCP connection on the loopback interface, using protocol v12.
 This page is the byte-level reference. [The native hook](native-hook.md) explains what each side does with the
 messages.
 
-* **Transport.** The client listens on `127.0.0.1:42069`; the DLL connects. One connection at a time. If it drops, the
-  DLL reconnects every second and the client sends the handshake again. Both ends turn Nagle's algorithm off
-  (`TCP_NODELAY`), so a small message goes out at once instead of waiting for the last one's acknowledgement.
+* **Transport.** The client listens on a loopback port the system picks, so every Kraken has a port of its own and
+  several can run at once, each with its own game. Before it injects the DLL, the client publishes the port in a
+  page-file-backed file mapping named `Local\KrakenHookPort-<pid>`, where `<pid>` is the game's process id in decimal.
+  The mapping holds `{u32 magic "KRKP", u32 port}` and stays up until the client's server closes. Before each
+  connection the DLL opens it with its own process id (`GetCurrentProcessId()`), reads the port and connects to
+  `127.0.0.1:<port>`. One connection at a time. If it drops, the DLL reconnects every second and the client sends the
+  handshake again. Both ends turn Nagle's algorithm off (`TCP_NODELAY`), so a small message goes out at once instead
+  of waiting for the last one's acknowledgement.
 * **Byte order.** Little-endian throughout. `u8`/`u16`/`u32`/`u64` are unsigned, `i32`/`i64` signed.
 * **Framing.** After the handshake, everything is length-framed: a `u32` length, then that many bytes.
 * **Shared memory.** Overlay pixels don't go over the socket. A `SURFACE` command names a file mapping both processes
@@ -19,10 +24,12 @@ messages.
 sequenceDiagram
     participant J as NativeEventServer (Java)
     participant D as kraken_hook.dll
-    D->>J: connect to 127.0.0.1:42069
+    J->>J: listen on a free loopback port, publish it in Local\KrakenHookPort-pid, inject the DLL
+    D->>D: read the port from Local\KrakenHookPort-pid (its own process id)
+    D->>J: connect to 127.0.0.1 on that port
     J->>D: handshake (KRKB, slots, drawing RVAs, script, menu, key, visibility, component, frame and draw blocks)
     D->>D: install the hooks it names
-    D->>J: STATUS (installed, requested, features, version 11)
+    D->>J: STATUS (installed, requested, features, version 12)
     J->>D: FRAME_LIMIT (if the DLL paces frames)
     loop while connected
         D-->>J: raise messages (event id, registers, captured values)
@@ -704,14 +711,15 @@ To change the format:
    handshake parser in `connection.cpp`, and [`NativeProtocol`](../../client/src/main/java/com/kraken/client/callback/NativeProtocol.java)
    and [`NativeEventServer`](../../client/src/main/java/com/kraken/client/callback/NativeEventServer.java).
 2. For a breaking change, bump the magic and `PROTOCOL_VERSION`. Adding a command type doesn't need it: older DLLs skip
-   unknown commands.
+   unknown commands. v12 changed only how the DLL finds the client (the published port), so the handshake magic
+   stayed `KRKB`: a v11 DLL looks for the client on the old fixed port and never connects to a v12 client.
 3. Update this page.
 
 ## Constants That Must Match
 
 | What | DLL (`protocol.h` unless noted) | Java |
 |---|---|---|
-| Port | `KRAKEN_PORT` = 42069 | `NativeEventServer.PORT` |
+| Port mapping | `PORT_MAPPING_PREFIX` = `Local\KrakenHookPort-`, `PORT_MAGIC` = `"KRKP"`, `PORT_BLOCK_SIZE` = 8 | `NativeProtocol.PORT_MAPPING_PREFIX`, `PORT_MAGIC`, `PORT_BLOCK_SIZE` (`NativeProtocolTest` reads `protocol.h` and compares them) |
 | Magic | `"KRKB"` in `connection.cpp` | `NativeProtocol.MAGIC` |
 | Capture-plan ops | `OP_RAW` … `OP_CSTR` | `NativeProtocol.OP_*` |
 | Plan length | `MAX_PLAN` = 8 | `NativeEvents` plans stay within it |

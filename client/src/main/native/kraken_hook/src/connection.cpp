@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "calls.h"
@@ -382,14 +383,48 @@ bool drainRing() {
 }
 
 /**
- * Opens the loopback socket back to the Kraken client, with Nagle's algorithm off so each message goes
- * out as it is sent rather than waiting for the last one's acknowledgement. Java may still be binding
- * when we load, so this retries briefly rather than failing on the first refused connection.
+ * Reads the port the Kraken client listens on from the file mapping it publishes for this game
+ * (PORT_MAPPING_PREFIX and our process id). Each Kraken listens on a port of its own, so several can
+ * run at once, each with its own game.
+ *
+ * @return the port, or 0 if the mapping isn't there or doesn't hold a port
+ */
+unsigned short publishedPort() {
+    std::wstring name = std::wstring(PORT_MAPPING_PREFIX) + std::to_wstring(GetCurrentProcessId());
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name.c_str());
+    if (mapping == nullptr) {
+        return 0;
+    }
+    unsigned short port = 0;
+    const auto *view = static_cast<const uint8_t *>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, PORT_BLOCK_SIZE));
+    if (view != nullptr) {
+        uint32_t magic = 0;
+        uint32_t value = 0;
+        std::memcpy(&magic, view, sizeof(magic));
+        std::memcpy(&value, view + sizeof(magic), sizeof(value));
+        if (magic == PORT_MAGIC && value > 0 && value <= 0xFFFF) {
+            port = static_cast<unsigned short>(value);
+        }
+        UnmapViewOfFile(view);
+    }
+    CloseHandle(mapping);
+    return port;
+}
+
+/**
+ * Opens the loopback socket back to the Kraken client, on the port it published, with Nagle's
+ * algorithm off so each message goes out as it is sent rather than waiting for the last one's
+ * acknowledgement. The client is listening before it injects us, but this still retries briefly
+ * rather than failing on the first refused connection.
  *
  * @param attempts how many times to retry, 100 ms apart
- * @return true once connected
+ * @return true once connected; false if the port isn't published or nothing accepted the connection
  */
 bool connectToJava(int attempts) {
+    unsigned short port = publishedPort();
+    if (port == 0) {
+        return false;
+    }
     g_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (g_sock == INVALID_SOCKET) {
         return false;
@@ -398,7 +433,7 @@ bool connectToJava(int attempts) {
     setsockopt(g_sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&noDelay), sizeof(noDelay));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(KRAKEN_PORT);
+    addr.sin_port = htons(port);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
     for (int i = 0; i < attempts; i++) {
         if (connect(g_sock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0) {

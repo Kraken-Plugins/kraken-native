@@ -3,7 +3,8 @@
 // thread, draws the Kraken client's overlay inside the game's own OpenGL frame, reports the scripts
 // the client runs, edits the right-click menu by the rules the Kraken client sends, and remaps keys.
 //
-// On load it connects back to the Kraken client over a loopback socket and receives a handshake: a
+// On load it connects back to the Kraken client over a loopback socket, on the port that client
+// published for this game (see protocol.h), and receives a handshake: a
 // table of raise functions to hook, each with the event id it carries (fixed, or read from an
 // argument register) and a capture plan saying which arguments to forward and how to read them,
 // then the Client* slot, the per-frame pump function, the present function, the script runtime's
@@ -14,6 +15,8 @@
 // Why a socket and not a JNI/JNA callback: this DLL runs inside osclient.exe, which has no JVM, so a
 // Java callback pointer means nothing in this address space. The socket is the bridge.
 #include <windows.h>
+
+#include <string>
 
 #include "connection.h"
 #include "core/hooks.h"
@@ -26,12 +29,29 @@
 namespace {
 
 /**
- * Worker started off the loader lock: resolve the module base and size, set up MinHook and the
- * detour table, then run the writer thread for the life of the process.
+ * Whether this is the first copy of the hook in this process. A named mutex keyed by the process id
+ * refuses a second injection into the same game and leaves every other osclient.exe free to load a
+ * hook of its own. The mutex is held for the life of the process.
  *
- * @return 1 on any setup failure; on success it never returns
+ * @return false if a hook already runs in this process
+ */
+bool firstInProcess() {
+    std::wstring name = L"Local\\KrakenHookInstance-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, name.c_str());
+    return mutex == nullptr || GetLastError() != ERROR_ALREADY_EXISTS;
+}
+
+/**
+ * Worker started off the loader lock: return at once if a hook already runs in this process, else
+ * resolve the module base and size, set up MinHook and the detour table, then run the writer thread
+ * for the life of the process.
+ *
+ * @return 1 if a hook already runs here or on any setup failure; on success it never returns
  */
 DWORD WINAPI init(LPVOID) {
+    if (!firstInProcess()) {
+        return 1;
+    }
     if (!kraken::connection::init() || !kraken::process::init()) {
         return 1;
     }
@@ -47,11 +67,6 @@ DWORD WINAPI init(LPVOID) {
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
-        // A named mutex refuses a second injection into the same process.
-        HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\KrakenHookInstance");
-        if (mutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
-            return TRUE;
-        }
         // Do the real work on our own thread; DllMain must not block or call most APIs under the loader lock.
         CreateThread(nullptr, 0, init, nullptr, 0, nullptr);
     }

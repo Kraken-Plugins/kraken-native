@@ -20,6 +20,7 @@ Paths are under [`client/src/main/java/com/kraken/client/`](../../client/src/mai
 | [`FrameRates.java`](../../client/src/main/java/com/kraken/client/FrameRates.java) | Game and overlay frame rates, and the unfocused frame cap |
 | [`KrakenConfig.java`](../../client/src/main/java/com/kraken/client/KrakenConfig.java) | Kraken's own settings, and the window layout it remembers |
 | [`callback/NativeEventServer.java`](../../client/src/main/java/com/kraken/client/callback/NativeEventServer.java) | Injects `kraken_hook.dll` and runs its connection |
+| [`callback/HookPort.java`](../../client/src/main/java/com/kraken/client/callback/HookPort.java) | Publishes the connection's port for the game's DLL, keyed by the game's process id |
 | [`callback/CallbackInjector.java`](../../client/src/main/java/com/kraken/client/callback/CallbackInjector.java) | The remote `LoadLibraryA` injection |
 | [`callback/ClientThread.java`](../../client/src/main/java/com/kraken/client/callback/ClientThread.java) | Runs tasks on the API's poll thread |
 | [`plugins/PluginManager.java`](../../client/src/main/java/com/kraken/client/plugins/PluginManager.java) | Plugin discovery, injection, order, lifecycle |
@@ -429,10 +430,21 @@ Values are not cached. Each getter reads the properties table, which is a map lo
 by `-Dkraken.settings` if that property is set, otherwise `~/.kraken-native/settings.properties` (see
 [`KrakenModule.settingsFile`](../../client/src/main/java/com/kraken/client/KrakenModule.java)). Keys are `group.key`.
 
-* Each change marks the table dirty and schedules one save 500 ms later on `kraken-scheduler`. Changes made in that window
-  share the save.
-* A save writes a temporary file in the same folder, then moves it over the settings file with `ATOMIC_MOVE`. If the
-  file system refuses an atomic move, it falls back to a plain move.
+* Each change records the key's new value, or its removal, as unsaved and schedules one save 500 ms later on
+  `kraken-scheduler`. Changes made in that window share the save.
+* A save writes only this Kraken's unsaved changes. It takes an exclusive lock on `settings.properties.lock` beside
+  the settings file (a `FileChannel` lock, which Windows releases if the process dies), reads the file as it is on
+  disk, applies the changes and removals, writes a temporary file in the same folder and moves it over the settings
+  file with `ATOMIC_MOVE` (a plain move if the file system refuses an atomic one; a replace Windows refuses while
+  another program briefly has the file open is tried again, 10 times 25 ms apart). The changes written stop being
+  unsaved; one made during the write waits for its own save. A failed write keeps them for the next save or
+  `flush()`.
+* The read at construction takes the same lock. Within one JVM a static monitor keeps reads and writes one at a time,
+  since a JVM can hold a file lock only once. The disk work runs outside the manager's own lock, so setters never wait
+  for the disk or for another Kraken.
+* So several Krakens can share the file: the last change to a key wins, and a Kraken never writes back an old value
+  of a key it didn't change. A running Kraken doesn't reload the file. It keeps the values it loaded and its own
+  changes, and sees another Kraken's from its next launch.
 * `flush()` cancels the pending save and writes at once. `ExitHandler` calls it as Kraken closes.
 
 ### Events
@@ -904,7 +916,7 @@ flowchart TD
     ATT -->|"invokeLater and wait"| EDT["AWT-EventQueue-0"]
     ATT -->|"connect: start"| SRV["kraken-hook-server"]
     ATT -->|"connect: CreateRemoteThread LoadLibraryA"| DLL["DLL init thread inside osclient"]
-    DLL -->|"connects to 127.0.0.1:42069"| SRV
+    DLL -->|"connects to 127.0.0.1 on the port published for its pid"| SRV
     ATT -->|"GameSession.start"| POLL["kraken-api-poll"]
     SRV -->|"onNative queued"| POLL
     POLL -->|"invokeLater for snapshots"| EDT
@@ -933,7 +945,9 @@ like, but no `JFrame` or `JWindow`. The Win32 code is not tested, because it nee
 The test directory mirrors the main packages. These are the patterns to reuse:
 
 * **Settings on a temp file.** `ConfigManagerTest`, `ConfigPanelTest` and `FrameRatesTest` use `@TempDir` for the
-  settings file, and a single-thread scheduler that `@AfterEach` shuts down.
+  settings file, and a single-thread scheduler that `@AfterEach` shuts down. Two `ConfigManager`s on one file stand
+  for two Krakens; `ConfigManagerTest.twoProcessesWritingAtOnceLoseNothing` starts two JVMs (its `SettingsWriter`,
+  on `java.class.path`) that write the same file at once, which needs the lock file to pass.
 * **Plugins without Swing.** `PluginManagerTest` builds a `ConfigManager` on a temp file, a `GameSession` over a
   `Memory` that reads zeros with `Mapping.bundled("241.3")` (the test never calls `start`, so no poll loop runs), and a
   child injector with `new SessionModule(session, 0)`. It passes `Runnable::run` as the EDT, and nests its fake plugins

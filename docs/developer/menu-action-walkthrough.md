@@ -111,7 +111,8 @@ So the client loads a small DLL, `kraken_hook.dll`, into the game. `CallbackInje
 2. Start a thread in the game (`CreateRemoteThread`) that calls Windows' `LoadLibraryA(path)`.
 3. Windows loads the DLL into the game, and the DLL's startup code runs.
 
-The DLL then connects back to Java over a local socket (`127.0.0.1:42069`, `KRAKEN_PORT` in `protocol.h`). That
+The DLL then connects back to Java over a local socket, on the port Java published for this game in the file
+mapping `Local\KrakenHookPort-<pid>` (`PORT_MAPPING_PREFIX` in `protocol.h`). That
 connection carries Java's commands. See [Native hook](native-hook.md) and [Native protocol](native-protocol.md).
 
 ### The Game Thread and the Pump Hook

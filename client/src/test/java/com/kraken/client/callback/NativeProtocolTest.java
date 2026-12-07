@@ -38,10 +38,13 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,6 +54,54 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the messages it parses, field for field and op for op.
  */
 class NativeProtocolTest {
+
+    @Test
+    void portBlockHoldsTheMagicThenThePort() {
+        ByteBuffer buf = ByteBuffer.wrap(NativeProtocol.portBlock(54321)).order(ByteOrder.LITTLE_ENDIAN);
+
+        assertEquals(NativeProtocol.PORT_BLOCK_SIZE, buf.remaining());
+        byte[] magic = new byte[4];
+        buf.get(magic);
+        assertArrayEquals("KRKP".getBytes(StandardCharsets.US_ASCII), magic);
+        assertEquals(54321, buf.getInt());
+    }
+
+    @Test
+    void portBlockRefusesWhatIsntAPort() {
+        assertThrows(IllegalArgumentException.class, () -> NativeProtocol.portBlock(0));
+        assertThrows(IllegalArgumentException.class, () -> NativeProtocol.portBlock(65536));
+    }
+
+    @Test
+    void eachGameHasAPortMappingOfItsOwn() {
+        assertEquals("Local\\KrakenHookPort-1234", NativeProtocol.portMappingName(1234));
+        assertNotEquals(NativeProtocol.portMappingName(1234), NativeProtocol.portMappingName(5678));
+    }
+
+    @Test
+    void thePortMappingMatchesTheDllsHeader() throws IOException {
+        String header = Files.readString(Path.of("src/main/native/kraken_hook/src/protocol.h"));
+
+        String prefix = headerConstant(header, "PORT_MAPPING_PREFIX");
+        assertTrue(prefix.startsWith("L\"") && prefix.endsWith("\""), prefix);
+        assertEquals(NativeProtocol.PORT_MAPPING_PREFIX,
+                prefix.substring(2, prefix.length() - 1).replace("\\\\", "\\"));
+        assertEquals(NativeProtocol.PORT_MAGIC, Long.decode(headerConstant(header, "PORT_MAGIC")).intValue());
+        assertEquals(NativeProtocol.PORT_BLOCK_SIZE, Integer.parseInt(headerConstant(header, "PORT_BLOCK_SIZE")));
+    }
+
+    /**
+     * The value of an {@code inline constexpr} in the DLL's protocol.h, as written there.
+     *
+     * @param header protocol.h's text
+     * @param name   the constant's name
+     * @return the text between {@code =} and {@code ;}
+     */
+    private static String headerConstant(String header, String name) {
+        Matcher matcher = Pattern.compile("\\b" + name + "(?:\\[])? = (.+?);").matcher(header);
+        assertTrue(matcher.find(), name + " isn't in protocol.h");
+        return matcher.group(1).trim();
+    }
 
     @Test
     void handshakeHasMagicCountAndEachSlotInOrder() {

@@ -191,7 +191,8 @@ listener runs. If it throws, the attach fails.
    the magic `KRK5`, then per slot the RVA, the fixed id, the id register, the argument count and the capture plan.
    After the slots come the drawing functions and the script block (`scriptLayout`). Byte layouts are in
    [native-protocol.md](native-protocol.md).
-5. The server binds the loopback port 42069 and starts `kraken-hook-server`. `CallbackInjector` then injects the DLL,
+5. The server binds a free loopback port, publishes it for the game in `Local\KrakenHookPort-<pid>` and starts
+   `kraken-hook-server`. `CallbackInjector` then injects the DLL,
    and `connect()` waits up to 15 seconds for the DLL's STATUS message.
 6. Each connection gets the handshake. Messages are read until the connection closes. The DLL reconnects after a
    dropped socket, and the server hands every hook over again.
@@ -325,7 +326,7 @@ sequenceDiagram
     DLL->>DLL: capture id, registers and plan values
     DLL->>DLL: push record to the ring
     DLL->>Game: call the original through the trampoline
-    Wr->>Srv: send frame on loopback port 42069
+    Wr->>Srv: send frame on the loopback connection
     Srv->>Srv: parse into NativeEvent
     Srv->>Poll: onNative queues task and wakes the loop
     Poll->>Trk: EventSource.onNative sets triggers

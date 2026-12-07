@@ -109,7 +109,8 @@ plugins don't start. The line below it says why:
 | `kraken.hook.dll names <path>, which doesn't exist` | The `kraken.hook.dll` property points at a missing file. Fix the path or remove the property |
 | `kraken_hook.dll isn't on the classpath; build and bundle it with ./gradlew :client:buildNativeHook` | The client was built with `-x buildNativeHook`. Build with a C++ toolchain to include the DLL |
 | `Could not extract kraken_hook.dll from the classpath` | Kraken couldn't copy the DLL to a temporary file. Check that `%TEMP%` is writable |
-| `Could not listen for the native hook on port 42069` | Something else is using the port, such as another Kraken. Close it and attach again |
+| `Could not listen for the native hook on a loopback port` | Windows had no free loopback port to give. Restart Kraken; if it keeps happening, check what holds the ports (`netstat -ano`) |
+| `CreateFileMapping Local\KrakenHookPort-<pid> failed` | Kraken couldn't publish its port for the game. Restart Kraken and the game |
 | `kraken_hook.dll didn't connect within 15 seconds of being injected` | The game loaded the DLL but it never reported back. Security software that blocks loading code into other processes can cause this |
 | `Mapping <version> has no raise site for <NAME>`, or a missing `functions.<name>` | The game's mapping lacks a function the hook needs. Re-run the updater |
 | `kraken_hook.dll installed <n> of <m> requested hooks for client <version>` | The hook couldn't install on some of the game's functions, usually because the mapping points at the wrong place. Re-run the updater |
@@ -123,6 +124,6 @@ rules, visibility rules and drawings are sent again once it's back.
 
 ### Starting over
 
-Close Kraken and delete `~/.kraken-native/settings.properties` to reset every setting, plugin switch and overlay
+Close every Kraken and delete `~/.kraken-native/settings.properties` to reset every setting, plugin switch and overlay
 position. Dev tool choices are kept separately, in the Windows registry under
 `HKEY_CURRENT_USER\Software\JavaSoft\Prefs\com\kraken\client\ui\devtools`.

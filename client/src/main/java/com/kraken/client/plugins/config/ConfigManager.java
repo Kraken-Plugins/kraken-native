@@ -19,18 +19,24 @@ import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
@@ -59,6 +65,11 @@ import java.util.stream.Collectors;
  *   <li><b>Events.</b> Every change posts {@link ConfigChanged} on the bus, on the thread that made it.
  *   <li><b>Storage.</b> Changes are written shortly after they're made (several changes in a row are written once),
  *       atomically: to a temporary file that then replaces the settings file. {@link #flush} writes at once.
+ *   <li><b>Several Krakens.</b> Every Kraken on the PC shares the file. A save writes only the settings changed in
+ *       this Kraken: under a lock file beside the settings file ({@code settings.properties.lock}), it reads the file
+ *       as it is now, applies this Kraken's changes and removals, and writes it back. So the last change to a setting
+ *       wins, and a Kraken never puts back an old value of a setting it didn't change. A running Kraken keeps the
+ *       values it loaded and its own changes; another Kraken's changes show from its next launch.
  * </ul>
  *
  * <p>The plugin manager keeps each plugin's on/off state here too, in group {@code kraken}. Thread-safe.
@@ -69,10 +80,30 @@ public class ConfigManager {
 
     private static final long SAVE_DELAY_MS = 500;
 
+    /**
+     * How many times a write tries to replace the settings file, and how long it waits between tries. Windows refuses
+     * the replace while another program, such as a virus scanner, briefly has the file open.
+     */
+    private static final int REPLACE_ATTEMPTS = 10;
+    private static final long REPLACE_RETRY_MS = 25;
+
+    /**
+     * Keeps this JVM's reads and writes of settings files one at a time. A JVM can hold a file lock only once, so
+     * this guards the lock file within the process, and the lock file guards it between processes.
+     */
+    private static final Object FILE_ACCESS = new Object();
+
     private final Path file;
+    private final Path lockFile;
     private final ScheduledExecutorService executor;
     private final EventBus eventBus;
     private final Properties properties = new Properties();
+
+    /**
+     * The settings changed in this Kraken and not written yet: each key's new value, or null for a removal. Guarded
+     * by {@code this}.
+     */
+    private final Map<String, String> unsaved = new HashMap<>();
     private ScheduledFuture<?> pendingSave;
 
     /**
@@ -85,14 +116,13 @@ public class ConfigManager {
     @Inject
     public ConfigManager(@Named("settings") Path file, ScheduledExecutorService executor, EventBus eventBus) {
         this.file = file;
+        this.lockFile = file.resolveSibling(file.getFileName() + ".lock");
         this.executor = executor;
         this.eventBus = eventBus;
-        if (Files.isRegularFile(file)) {
-            try (InputStream in = Files.newInputStream(file)) {
-                properties.load(in);
-            } catch (IOException e) {
-                log.log(Level.WARNING, "Could not read settings from " + file, e);
-            }
+        try {
+            properties.putAll(load());
+        } catch (IOException e) {
+            log.log(Level.WARNING, "Could not read settings from " + file, e);
         }
     }
 
@@ -381,6 +411,7 @@ public class ConfigManager {
             if (value.equals(old)) {
                 return;
             }
+            unsaved.put(group + "." + key, value);
             scheduleSave();
         }
         eventBus.post(new ConfigChanged(group, null, key, old, value));
@@ -411,6 +442,7 @@ public class ConfigManager {
             if (old == null) {
                 return;
             }
+            unsaved.put(group + "." + key, null);
             scheduleSave();
         }
         eventBus.post(new ConfigChanged(group, null, key, old, null));
@@ -537,14 +569,16 @@ public class ConfigManager {
     }
 
     /**
-     * Writes any change not yet written. The client calls this as it exits.
+     * Writes any change not yet written, including one an earlier write failed on. The client calls this as it exits.
      */
-    public synchronized void flush() {
-        if (pendingSave != null) {
-            pendingSave.cancel(false);
-            pendingSave = null;
-            save();
+    public void flush() {
+        synchronized (this) {
+            if (pendingSave != null) {
+                pendingSave.cancel(false);
+                pendingSave = null;
+            }
         }
+        save();
     }
 
     private void scheduleSave() {
@@ -553,28 +587,139 @@ public class ConfigManager {
         }
     }
 
-    private synchronized void saveScheduled() {
-        if (pendingSave != null) {
+    private void saveScheduled() {
+        synchronized (this) {
             pendingSave = null;
-            save();
+        }
+        save();
+    }
+
+    /**
+     * Writes the settings changed in this Kraken into the file: under the lock file, reads the file as another Kraken
+     * may have left it, applies only this Kraken's changes and removals, and replaces the file. The changes written are
+     * then no longer unsaved; one made meanwhile waits for its own save. If the write fails the changes stay unsaved,
+     * for the next save or {@link #flush}. The file is read and written outside this object's lock, so setters never
+     * wait on the disk or on another Kraken.
+     */
+    private void save() {
+        synchronized (FILE_ACCESS) {
+            Map<String, String> changes;
+            synchronized (this) {
+                if (unsaved.isEmpty()) {
+                    return;
+                }
+                changes = new HashMap<>(unsaved);
+            }
+            try {
+                Files.createDirectories(file.toAbsolutePath().getParent());
+                try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE);
+                     FileLock ignored = channel.lock()) {
+                    Properties merged = read();
+                    changes.forEach((key, value) -> {
+                        if (value == null) {
+                            merged.remove(key);
+                        } else {
+                            merged.setProperty(key, value);
+                        }
+                    });
+                    write(merged);
+                }
+            } catch (IOException e) {
+                log.log(Level.WARNING, "Could not write settings to " + file, e);
+                return;
+            }
+            synchronized (this) {
+                changes.forEach(unsaved::remove);
+            }
         }
     }
 
-    private void save() {
-        try {
-            Path dir = file.toAbsolutePath().getParent();
-            Files.createDirectories(dir);
-            Path temp = Files.createTempFile(dir, "settings", ".tmp");
-            try (OutputStream out = Files.newOutputStream(temp)) {
-                properties.store(out, "Kraken settings");
+    /**
+     * Reads the settings file under the lock file, so it never meets another Kraken's write. If the lock file can't be
+     * made (a settings file in a read-only folder), it reads without it.
+     *
+     * @return the settings, empty if there is no file
+     * @throws IOException if the file can't be read
+     */
+    private Properties load() throws IOException {
+        synchronized (FILE_ACCESS) {
+            if (!Files.isRegularFile(file)) {
+                return new Properties();
             }
+            FileChannel channel;
+            try {
+                channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            } catch (IOException e) {
+                log.log(Level.FINE, "No lock file beside " + file + "; reading it without one", e);
+                return read();
+            }
+            try (channel; FileLock ignored = channel.lock()) {
+                return read();
+            }
+        }
+    }
+
+    /**
+     * Reads the settings file as it is on disk.
+     *
+     * @return the settings, empty if there is no file
+     * @throws IOException if the file can't be read
+     */
+    private Properties read() throws IOException {
+        Properties read = new Properties();
+        if (Files.isRegularFile(file)) {
+            try (InputStream in = Files.newInputStream(file)) {
+                read.load(in);
+            }
+        }
+        return read;
+    }
+
+    /**
+     * Replaces the settings file atomically: writes a temporary file beside it, then moves that over it.
+     *
+     * @param settings the settings to write
+     * @throws IOException if the file can't be written
+     */
+    private void write(Properties settings) throws IOException {
+        Path temp = Files.createTempFile(file.toAbsolutePath().getParent(), "settings", ".tmp");
+        try {
+            try (OutputStream out = Files.newOutputStream(temp)) {
+                settings.store(out, "Kraken settings");
+            }
+            replace(temp);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /**
+     * Moves a written temporary file over the settings file, atomically where the file system allows it. A refused
+     * replace is tried again for a moment, as Windows refuses it while another program briefly has the file open.
+     *
+     * @param temp the temporary file
+     * @throws IOException if the file still can't be replaced after {@link #REPLACE_ATTEMPTS} tries
+     */
+    private void replace(Path temp) throws IOException {
+        for (int attempt = 1; ; attempt++) {
             try {
                 Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                return;
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            } catch (FileSystemException e) {
+                if (attempt == REPLACE_ATTEMPTS) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(REPLACE_RETRY_MS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
             }
-        } catch (IOException e) {
-            log.log(Level.WARNING, "Could not write settings to " + file, e);
         }
     }
 

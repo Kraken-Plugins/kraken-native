@@ -1,4 +1,5 @@
-// The connection to the Kraken client: a loopback socket the DLL opens back to it. The writer thread
+// The connection to the Kraken client: a loopback socket the DLL opens back to it, on the port that
+// client publishes for this game (PORT_MAPPING_PREFIX in protocol.h). The writer thread
 // connects, reads the handshake and installs the hooks it names, then sends the ring's messages and
 // the STATUS, FRAME and FPS reports; a reader thread per connection reads the commands. A dropped
 // connection is re-established every second for the life of the process.

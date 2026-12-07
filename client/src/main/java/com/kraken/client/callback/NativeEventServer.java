@@ -112,10 +112,6 @@ public final class NativeEventServer {
         }
     }
 
-    /**
-     * Loopback port the injected DLL connects back on; must match {@code KRAKEN_PORT} in the DLL's src/protocol.h.
-     */
-    static final int PORT = 42069;
     private static final String DLL_PROP = "kraken.hook.dll";
     private static final String STEP_PROP = "kraken.hook.projectileStep";
 
@@ -200,13 +196,13 @@ public final class NativeEventServer {
     }
 
     /**
-     * Injects the hook and waits for it to report its hooks: finds the DLL, starts the loopback server, injects the
-     * DLL into the game and waits for its connection. The client calls this once as the API attaches, before anything
-     * that works through the hook starts.
+     * Injects the hook and waits for it to report its hooks: finds the DLL, starts the loopback server on a port of
+     * its own, publishes that port for the game ({@link HookPort}), injects the DLL into the game and waits for its
+     * connection. The client calls this once as the API attaches, before anything that works through the hook starts.
      *
      * @throws RuntimeException if the mapping lacks a hook site, or the DLL can't be found or injected, doesn't connect
-     *                          in time, or doesn't install every hook and feature. The server and its connection are
-     *                          closed by then; a DLL that was injected stays loaded in the game
+     *                          in time, or doesn't install every hook and feature. The server, the published port and
+     *                          the connection are closed by then; a DLL that was injected stays loaded in the game
      */
     public void connect() {
         Path dll = locateDll();
@@ -218,13 +214,21 @@ public final class NativeEventServer {
                 NativeProtocol.visibilityLayout(mapping), NativeProtocol.componentLayout(mapping),
                 NativeProtocol.frameLayout(mapping), NativeProtocol.drawLayout(mapping));
         ServerSocket server = listen();
+        HookPort port;
         try {
-            Thread serverThread = new Thread(() -> serve(server, handshake, build.idToName), "kraken-hook-server");
+            port = HookPort.publish(pid, server.getLocalPort());
+        } catch (RuntimeException e) {
+            closeQuietly(server);
+            throw e;
+        }
+        try {
+            Thread serverThread = new Thread(() -> serve(server, port, handshake, build.idToName),
+                    "kraken-hook-server");
             serverThread.setDaemon(true);
             serverThread.start();
 
             log.info("Injecting the native event hook into pid " + pid + " (" + build.slots.size() + " slots for client "
-                    + mapping.version() + ")");
+                    + mapping.version() + ", port " + server.getLocalPort() + ")");
             CallbackInjector.inject((int) pid, dll);
             Report connected = awaitReport();
             if (connected.installed() != connected.requested()) {
@@ -237,6 +241,7 @@ public final class NativeEventServer {
             }
         } catch (RuntimeException e) {
             closeQuietly(server);
+            port.close();
             Connection open = connection;
             if (open != null) {
                 open.close();
@@ -247,21 +252,21 @@ public final class NativeEventServer {
     }
 
     /**
-     * Opens the loopback server the injected DLL connects back to.
+     * Opens the loopback server the injected DLL connects back to, on a free port the system picks, so each Kraken
+     * listens on a port of its own.
      *
      * @return the bound server socket
-     * @throws UncheckedIOException if the port can't be bound
+     * @throws UncheckedIOException if no port can be bound
      */
-    private static ServerSocket listen() {
+    static ServerSocket listen() {
         ServerSocket server = null;
         try {
             server = new ServerSocket();
-            server.setReuseAddress(true);
-            server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT));
+            server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             return server;
         } catch (IOException e) {
             closeQuietly(server);
-            throw new UncheckedIOException("Could not listen for the native hook on port " + PORT, e);
+            throw new UncheckedIOException("Could not listen for the native hook on a loopback port", e);
         }
     }
 
@@ -400,14 +405,16 @@ public final class NativeEventServer {
 
     /**
      * Accepts the DLL's connections, sends the handshake on each and reads its messages until it disconnects, then
-     * waits to accept the next (the DLL reconnects after a dropped socket), until the server socket is closed.
+     * waits to accept the next (the DLL reconnects after a dropped socket), until the server socket is closed. The
+     * published port stays up as long as the server, so the DLL can find it again after a dropped socket.
      *
      * @param server    the already-bound loopback server socket
+     * @param port      the server's port, published for the DLL; closed with the server
      * @param handshake the handshake bytes to send on each connection
      * @param idToName  an event id to its name
      */
-    private void serve(ServerSocket server, byte[] handshake, Map<Integer, String> idToName) {
-        try (ServerSocket toClose = server) {
+    private void serve(ServerSocket server, HookPort port, byte[] handshake, Map<Integer, String> idToName) {
+        try (ServerSocket toClose = server; HookPort published = port) {
             while (!server.isClosed()) {
                 try (Socket socket = server.accept();
                      InputStream in = socket.getInputStream()) {

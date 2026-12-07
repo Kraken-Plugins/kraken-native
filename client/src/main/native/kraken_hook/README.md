@@ -98,7 +98,10 @@ interface store's layout. It looks up each component a `COMPONENTS` write names,
 calls the client's listener clear on it, or sets its text with the client's string assignment and invalidate
 ([widget-writes.md](../../../../../docs/developer/widget-writes.md)).
 
-## Protocol v11 (little-endian)
+## Protocol v12 (little-endian)
+
+Port (Java → DLL, before the injection): the file mapping `Local\KrakenHookPort-<pid>` holding
+`{u32 "KRKP", u32 port}`; the DLL connects to `127.0.0.1:<port>`.
 
 Handshake (Java → DLL): magic `KRKB`, a `u16` slot count, then per slot
 `{u64 rva, i32 fixedId (-1 = read idArg), u8 idArg, u8 args, u8 planLen, plan[planLen]}`, where a
@@ -118,7 +121,7 @@ messages carry 0. Reserved ids:
 
 | id | Name | regs |
 |---|---|---|
-| -2 | STATUS | installed slots, requested slots, features (1 = pump hooked, 2 = present hooked, 4 = frame rate, 8 = script hooks, 16 = menu hooks, 32 = key hook, 64 = visibility, 128 = component writes, 256 = frame sync, 512 = draw list), protocol version 11 |
+| -2 | STATUS | installed slots, requested slots, features (1 = pump hooked, 2 = present hooked, 4 = frame rate, 8 = script hooks, 16 = menu hooks, 32 = key hook, 64 = visibility, 128 = component writes, 256 = frame sync, 512 = draw list), protocol version 12 |
 | -3 | FRAME | framebuffer width, height, GL version (`major << 16 \| minor`), surface generation drawn (0 = none) |
 | -4 | CALLS_DONE | batch id, calls run, calls faulted or skipped, last return value |
 | -5 | FPS | frames since the last FPS, microseconds since it, frame cap in force, 1 if presents were counted (0: frame steps) |
@@ -188,9 +191,10 @@ The surface layout and its lock-free triple-buffer handshake are in
   Kraken client (JVM)                         osclient.exe (game process)
   -------------------                         ---------------------------
   API attaches -> mapping known
-  ServerSocket 127.0.0.1:42069
+  ServerSocket 127.0.0.1:<free port>
+  publish the port in Local\KrakenHookPort-<pid>
   inject kraken_hook.dll  ──────────────────► DllMain -> init thread
-     (CreateRemoteThread + LoadLibraryA)         connect() back to :42069
+     (CreateRemoteThread + LoadLibraryA)         read the port for GetCurrentProcessId(), connect() back
   send handshake (slots, pump, present) ──────► MinHook: hook each base+rva, the pump, present
   read messages -> GameSession.onNative() ◄───── detour(id, regs): capture plan, ring, writer thread
   send CALLS ─────────────────────────────────► reader thread -> queue -> pump (game thread) -> CALLS_DONE
@@ -208,8 +212,14 @@ The surface layout and its lock-free triple-buffer handshake are in
   detours, and the pump) pushes into the ring.
 - Hooks stay installed for the life of the process. If the socket drops, the writer thread reconnects
   every second. The Kraken client re-sends the handshake, and the DLL only adds slots it lacks. A
-  second injection is refused by a named mutex.
+  second injection into the same game is refused by a named mutex keyed by its process id
+  (`Local\KrakenHookInstance-<pid>`), so every other `osclient.exe` loads a hook of its own.
+- Every Kraken listens on a port of its own and publishes it for its game in the file mapping
+  `Local\KrakenHookPort-<pid>` (`{u32 "KRKP", u32 port}`, `PORT_MAPPING_PREFIX` in `src/protocol.h`).
+  The DLL reads it with its own process id before each connection, so several Krakens can run at
+  once, each with its own game.
 - `client/.../callback/CallbackInjector.java`: the injection (the only code that writes to the game).
+- `client/.../callback/HookPort.java`: publishes the server's port for the game's DLL.
 - `client/.../callback/NativeEventServer.java`: the server, handshake builder, message reader and the
   read-only `onEvent` tap. It is bound in `SessionModule` and installed by `KrakenClient`'s attach listener.
 - `client/.../callback/NativeProtocol.java`, `NativeEvents.java`: the wire format and the capture plans.
@@ -225,9 +235,9 @@ it. Everything is in namespace `kraken`, one nested namespace per module (`krake
 
 | File | What it does |
 |---|---|
-| `src/dllmain.cpp` | `DllMain` refuses a second injection and starts the init thread, which sets up the modules and runs the connection |
+| `src/dllmain.cpp` | `DllMain` starts the init thread, which refuses a second injection into the same game, sets up the modules and runs the connection |
 | `src/protocol.h` | The wire format: every constant that `NativeProtocol`, `NativeEventServer` and `GameSurface` must match |
-| `src/connection.*` | The socket: connecting back, the handshake, the reader thread (commands) and the writer thread (the ring, STATUS, FRAME and FPS) |
+| `src/connection.*` | The socket: reading the published port, connecting back, the handshake, the reader thread (commands) and the writer thread (the ring, STATUS, FRAME and FPS) |
 | `src/raises.*` | The raise hooks: one generic detour per slot and the capture plans |
 | `src/calls.*` | `CALLS`: the call queue, and running each call on the game thread under a guard |
 | `src/pump.*` | The pump hook: the frame cap (`FRAME_LIMIT`), then the queued calls, component writes and visibility rules |

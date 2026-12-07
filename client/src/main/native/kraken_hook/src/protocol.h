@@ -1,4 +1,4 @@
-// The wire format shared with the Kraken client: protocol v11, little-endian. Every value here must match
+// The wire format shared with the Kraken client: protocol v12, little-endian. Every value here must match
 // NativeProtocol, NativeEventServer and GameSurface on the Java side, so change them together.
 // docs/developer/native-protocol.md describes the format, and docs/developer/in-game-drawing.md the
 // overlay surface.
@@ -9,10 +9,15 @@
 
 namespace kraken {
 
-// Must match NativeEventServer.PORT on the Java side.
-inline constexpr unsigned short KRAKEN_PORT = 42069;
+// Where the DLL finds the client: the client listens on a loopback port of its own and, before it
+// injects, publishes it in a page-file-backed file mapping named PORT_MAPPING_PREFIX followed by the
+// game's process id in decimal. The mapping holds {u32 PORT_MAGIC, u32 port}. Must match
+// NativeProtocol.portMappingName and NativeProtocol.portBlock on the Java side.
+inline constexpr wchar_t PORT_MAPPING_PREFIX[] = L"Local\\KrakenHookPort-";
+inline constexpr uint32_t PORT_MAGIC = 0x504B524B; // "KRKP"
+inline constexpr size_t PORT_BLOCK_SIZE = 8;
 
-inline constexpr uint32_t PROTOCOL_VERSION = 11;
+inline constexpr uint32_t PROTOCOL_VERSION = 12;
 inline constexpr int MAX_PLAN = 8;  // capture-plan entries per slot
 inline constexpr int CSTR_MAX = 64; // longest NUL-terminated string captured
 

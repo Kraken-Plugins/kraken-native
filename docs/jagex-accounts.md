@@ -63,6 +63,12 @@ read them. To remove them, run the same lines with `$null` in place of each valu
 To play a different character on the same Jagex account, change `JX_CHARACTER_ID` and `JX_DISPLAY_NAME`. A character
 on another Jagex account needs that account's session ID.
 
+### Two Characters at Once
+
+Each Kraken starts its own game and hands it Kraken's own environment, so to play two characters side by side, open a
+PowerShell window per character, set that character's variables in it as above, and start a Kraken from each. Every
+Kraken started from the Start menu sees the same saved variables, so those all log in as the same character.
+
 ## Keep Them Private
 
 Don't commit or share these values: anyone who has your session ID can log in as you. If they leak, use **End

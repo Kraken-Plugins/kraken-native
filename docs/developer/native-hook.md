@@ -7,7 +7,7 @@ moment something happens, running the client's own functions on its thread, and 
 ```mermaid
 flowchart LR
     subgraph JVM["Kraken client (java.exe)"]
-        NES["NativeEventServer<br/>127.0.0.1:42069"]
+        NES["NativeEventServer<br/>127.0.0.1, a port of its own"]
         GS["GameSession<br/>(API)"]
         SURF["GameSurface<br/>file mapping"]
     end
@@ -76,6 +76,7 @@ hook, is in [Using the client](../client.md#the-native-hook).
 | [`src/core/process.cpp`](../../client/src/main/native/kraken_hook/src/core/process.cpp) | `osclient.exe`'s base address and image size, the performance counter frequency |
 | [`CallbackInjector`](../../client/src/main/java/com/kraken/client/callback/CallbackInjector.java) | Java: loads the DLL into the game |
 | [`NativeEventServer`](../../client/src/main/java/com/kraken/client/callback/NativeEventServer.java) | Java: the server socket, handshake, message reader and command sender |
+| [`HookPort`](../../client/src/main/java/com/kraken/client/callback/HookPort.java) | Java: publishes the server's port for the game's DLL in `Local\KrakenHookPort-<pid>` |
 | [`NativeProtocol`](../../client/src/main/java/com/kraken/client/callback/NativeProtocol.java) | Java: encodes and decodes the wire format |
 | [`NativeEvents`](../../client/src/main/java/com/kraken/client/callback/NativeEvents.java) | Java: which events and functions to hook, with their capture plans |
 | [`client/native-hook.gradle`](../../client/native-hook.gradle) | Builds the DLL with CMake and bundles it into the client jar |
@@ -84,8 +85,10 @@ hook, is in [Using the client](../client.md#the-native-hook).
 
 A JNA or JNI callback is a function pointer into the JVM's address space. The DLL runs in a different process, with no
 JVM, so such a pointer means nothing there. The DLL and the client talk over a TCP connection on the loopback
-interface instead: the client listens on `127.0.0.1:42069`, and the DLL connects to it. Overlay pixels, which are too
-large to stream, go through shared memory (a named file mapping both processes map).
+interface instead: the client listens on a loopback port the system picks, publishes it for the game in the file
+mapping `Local\KrakenHookPort-<pid>`, and the DLL, which knows its own process id, reads the port there and connects to
+it. Every Kraken has a port of its own, so several can run at once, each with its own game. Overlay pixels, which are
+too large to stream, go through shared memory (a named file mapping both processes map).
 
 ## Getting Into the Game
 
@@ -103,7 +106,8 @@ sequenceDiagram
     participant DLL as kraken_hook.dll
     PA->>NES: connect() on the attach thread
     NES->>NES: extract DLL to TEMP, build handshake from the mapping
-    NES->>NES: bind 127.0.0.1:42069, start kraken-hook-server
+    NES->>NES: bind a free 127.0.0.1 port, start kraken-hook-server
+    NES->>OS: publish the port in Local\KrakenHookPort-pid
     NES->>CI: inject(pid, dll)
     CI->>OS: OpenProcess(CREATE_THREAD, VM_OPERATION, VM_READ, VM_WRITE, QUERY_INFORMATION)
     CI->>OS: VirtualAllocEx + WriteProcessMemory(path)
@@ -112,7 +116,8 @@ sequenceDiagram
     OS->>DLL: DllMain(DLL_PROCESS_ATTACH)
     DLL->>DLL: start init thread, return
     CI->>OS: wait for the thread, VirtualFreeEx(path)
-    DLL->>NES: connect to 127.0.0.1:42069
+    DLL->>OS: read the port from Local\KrakenHookPort-pid
+    DLL->>NES: connect to 127.0.0.1 on that port
     NES->>DLL: handshake
     DLL->>NES: STATUS
     NES-->>PA: connect() returns
@@ -128,9 +133,12 @@ Step by step:
    `%TEMP%\kraken_hook<random>.dll`, marked for deletion on exit. `-Dkraken.hook.dll=<path>` injects a DLL on disk
    instead; a path that doesn't exist is an error.
 3. **The handshake comes first.** The server builds the handshake bytes from the mapping (see
-   [The Java Side](#the-java-side)), binds its server socket and starts the accept thread `kraken-hook-server` *before*
-   injecting, so the DLL has something to connect to.
-4. **The injection.** `CallbackInjector.inject` opens the game with `PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
+   [The Java Side](#the-java-side)), binds its server socket to a free loopback port and starts the accept thread
+   `kraken-hook-server` *before* injecting, so the DLL has something to connect to.
+4. **The port.** `HookPort` publishes that port in a page-file-backed file mapping named `Local\KrakenHookPort-<pid>`
+   for the game's process id, holding `{u32 "KRKP", u32 port}` ([the protocol](native-protocol.md)). It stays up as
+   long as the server, so the DLL finds it again after a dropped socket, and closes with it.
+5. **The injection.** `CallbackInjector.inject` opens the game with `PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
    PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION`, allocates a read-write buffer in it with
    `VirtualAllocEx`, writes the NUL-terminated path with `WriteProcessMemory`, looks up `LoadLibraryA` in its own
    `kernel32.dll` (kernel32 loads at the same address in every process for a boot, so the address is valid in the
@@ -143,13 +151,13 @@ DLL.
 
 ### Start-Up
 
-`DllMain` runs under the Windows *loader lock*, during which most APIs are unsafe, so it does almost nothing:
+`DllMain` runs under the Windows *loader lock*, during which most APIs are unsafe, so it does almost nothing: it starts
+the init thread and returns.
 
-1. Creates the named mutex `Local\KrakenHookInstance`. If it already exists, the DLL is already loaded in this game, so
-   it returns without starting anything. A second injection is harmless.
-2. Starts the init thread and returns.
-
-The init thread sets up every module, then becomes the writer thread for the life of the process:
+The init thread first creates the named mutex `Local\KrakenHookInstance-<pid>`, keyed by the game's own process id. If
+it already exists, a hook already runs in this game, so the thread returns without starting anything: a second
+injection into the same game is harmless, and every other `osclient.exe` can load a hook of its own. Then it sets up
+every module and becomes the writer thread for the life of the process:
 
 | Step | Function | What it does |
 |---|---|---|
@@ -160,7 +168,7 @@ The init thread sets up every module, then becomes the writer thread for the lif
 | 5 | `pump::init` | Creates the event that wakes a pump waiting out the frame cap |
 | 6 | `frames::init` | Creates the events that wake a game thread and a present waiting for an overlay frame |
 | 7 | `hooks::init` | `MH_Initialize` (MinHook) |
-| 8 | `connection::run` | Connects, handshakes, drains the ring; never returns |
+| 8 | `connection::run` | Reads the published port, connects, handshakes, drains the ring; never returns |
 
 An address in the mapping is an **RVA** (relative virtual address): an offset from the start of the loaded image. The
 DLL turns it into a real address by adding the module base it found in step 2, and `process::inImage(rva)` checks an
@@ -423,7 +431,7 @@ The complete list of what Kraken does to the game process, for review and debugg
 | Where | What Kraken does | Mapping key |
 |---|---|---|
 | Process memory | Writes the DLL path into a buffer, starts a thread on `LoadLibraryA`, frees the buffer | none |
-| Loader | Loads `kraken_hook.dll`; creates the `Local\KrakenHookInstance` mutex, the init (writer) thread and a reader thread per connection | none |
+| Loader | Loads `kraken_hook.dll`; creates the init (writer) thread, which takes the `Local\KrakenHookInstance-<pid>` mutex, and a reader thread per connection | none |
 | Event raisers | Detour per raiser of `ON_GAME_TICK`, `ON_SCREEN_RESIZE`, `ON_GAME_STATE_CHANGED`, `ON_NPC_LOAD`, `ON_NPC_UNLOAD`, `ON_LOC_LOAD`, `ON_LOC_UNLOAD`, `ON_VARBIT_UPDATE`, `ON_VAR_TRANSMIT`, `ON_STAT_TRANSMIT`, `ON_INV_TRANSMIT`, `ON_CHAT_TRANSMIT`, `ON_NPC_OP`, `ON_LOC_OP`, `ON_TILE_OP`, `ON_PLAYER_OP`, `ON_COMPONENT_OP` | `events.*` |
 | Hook functions | Detours on `clientCycle`, `setGameState`, `playerAdd`, `playerRemove`, `npcInfoDecode`, `playerInfoDecode`, `projectileCtor`, `ifOpenSub`, `ifCloseSub`, `setVarcInt`, `setVarcString`, `setSequence`, and `projectileStep` with `-Dkraken.hook.projectileStep=true` | `functions.*` |
 | Per-frame step | Detour that may delay the frame (frame cap) and runs call batches | `functions.appUpdate` |
@@ -505,7 +513,9 @@ into osclient.exe` at `SEVERE` with the exception below it, closes the session a
 | `-Dkraken.hook.dll` names a missing file | `kraken.hook.dll names <path>, which doesn't exist` |
 | The client was built without the DLL | `kraken_hook.dll isn't on the classpath; build and bundle it with ./gradlew :client:buildNativeHook` |
 | The DLL can't be extracted | `Could not extract kraken_hook.dll from the classpath` |
-| The port is taken | `Could not listen for the native hook on port 42069` |
+| No loopback port can be bound | `Could not listen for the native hook on a loopback port` |
+| The port can't be published for the game | `CreateFileMapping Local\KrakenHookPort-<pid> failed: <error>` or `MapViewOfFile Local\KrakenHookPort-<pid> failed: <error>` |
+| Another process already published a port for the game | `Local\KrakenHookPort-<pid> already exists, so another process is waiting for this game's hook` |
 | The DLL never reports back | `kraken_hook.dll didn't connect within 15 seconds of being injected` |
 | The mapping lacks a hook site | `Mapping <version> has no raise site for <NAME>`, or the mapping's own error for a missing `functions.<name>` or `globals.client` |
 | A raise site couldn't be hooked | `kraken_hook.dll installed <n> of <m> requested hooks for client <version>` |
