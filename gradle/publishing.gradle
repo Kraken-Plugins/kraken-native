@@ -1,0 +1,43 @@
+// Publishes the project as com.github.kraken:kraken-native-<project name>, with a sources jar, so plugins and tools can
+// compile against it from the Maven repository at https://repo.kraken-plugins.com.
+//
+// publishAllPublicationsToStagingRepository writes the repository layout to build/maven-repo at the root, which the
+// Build workflow uploads with each release. publishToMavenLocal puts it in ~/.m2 instead, for building a plugin against
+// a checkout. See docs/developer/releasing.md
+apply plugin: 'maven-publish'
+
+java {
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            from components.java
+            groupId = 'com.github.kraken'
+            artifactId = "kraken-native-${project.name}"
+
+            pom {
+                name = "kraken-native-${project.name}"
+                description = project.description
+                url = 'https://github.com/Kraken-Plugins/kraken-native'
+                licenses {
+                    license {
+                        name = 'GNU General Public License v3.0'
+                        url = 'https://www.gnu.org/licenses/gpl-3.0.txt'
+                    }
+                }
+                scm {
+                    connection = 'scm:git:https://github.com/Kraken-Plugins/kraken-native.git'
+                    url = 'https://github.com/Kraken-Plugins/kraken-native'
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'Staging'
+            url = rootProject.layout.buildDirectory.dir('maven-repo')
+        }
+    }
+}
