@@ -26,14 +26,17 @@ From the repo root (Gradle provisions JDK 21):
 ./gradlew :client:buildNativeHook                         # kraken_hook.dll; also runs on every client build (-x buildNativeHook: tests only, such a client can't attach)
 ./gradlew :api:generateGameval [-PgamevalCommit=<sha>]    # regenerates com.kraken.api.gameval; never edit it by hand
 ./gradlew :client:packageZip                              # Kraken.exe + jlink'd Java 21 (jpackage), zipped; packageRelease adds the installer (WiX 3)
+./gradlew publishToMavenLocal                             # com.github.kraken:kraken-native-{api,client} into ~/.m2, for plugins built against a checkout
 ```
 
 `version.txt` holds the release line (`settings.gradle` makes local builds its `-SNAPSHOT`). `.github/workflows/build.yml`
 tests and packages on every push and pull request (Windows runner), and every push to `master` publishes a GitHub
 release: the first of a line is `version.txt`'s version, then each is the next patch above the highest `v<major>.<minor>.*`
-tag (`.github/scripts/release-version.sh`, `docs/developer/releasing.md`). The packaged runtime has
-only the JDK modules jdeps finds plus `extraModules` in `client/packaging.gradle`: add one there when a dependency
-needs a module only by reflection.
+tag (`.github/scripts/release-version.sh`, `docs/developer/releasing.md`). It also uploads both jars, staged by
+`gradle/publishing.gradle` in `build/maven-repo`, to https://repo.kraken-plugins.com (SeaweedFS; secrets
+`SEAWEED_*`), which sideloaded plugins compile against; the client's `api` dependencies (the API, Guice) reach them.
+The packaged runtime has only the JDK modules jdeps finds plus `extraModules` in `client/packaging.gradle`: add one
+there when a dependency needs a module only by reflection.
 
 System properties: `kraken.mappings=<dir>`, `kraken.settings=<file>` (default `~/.kraken-native/settings.properties`),
 `kraken.hook.dll=<path>`, `kraken.hook.projectileStep=true`.

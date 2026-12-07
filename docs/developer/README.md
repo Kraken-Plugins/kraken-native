@@ -39,7 +39,6 @@ and links to the deep dives below.
 | [Entity visibility](entity-visibility.md) | How the hook hides players, NPCs, projectiles and graphics objects by rules it applies every frame |
 | [Widget writes](widget-writes.md) | How the hook writes interface components' drag fields, clears listeners and sets texts by id, and how scripts report the components they act on |
 | [Reverse engineering](reverse-engineering.md) | Exploring a build to find or fix a value: the primer, Lua bindings, `program.db`, provenance, `analysis.json`, the debug symbols, the probe |
-| [Plugin ports](plugin-ports.md) | Which RuneLite plugins are ported, which of their settings work, and what the client needs for the rest |
 
 ## By Goal
 
@@ -57,7 +56,6 @@ and links to the deep dives below.
 | Change the right-click menu, or remap a key | [Menu edits](menu-edits.md), [Key interception](key-interception.md) |
 | Hide entities, or write an interface component | [Entity visibility](entity-visibility.md), [Widget writes](widget-writes.md) |
 | Work on the client UI, plugins or settings | [Client internals](client.md) |
-| Port a RuneLite plugin, or make an unsupported setting work | [Plugin ports](plugin-ports.md) |
 | Publish a release, or change what it holds | [Releasing](releasing.md) |
 
 ## Conventions

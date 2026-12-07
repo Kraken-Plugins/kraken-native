@@ -480,9 +480,23 @@ engine's `cc_*` ops were acting on at that moment, such as the item slot `Script
 
 ## Using the API on Its Own
 
-The API also works without the Kraken client, from any Java 21 program on Windows. It isn't published to a Maven
-repository yet: depend on the `:api` project from inside this build, or build the jar with `./gradlew :api:jar` and add
-it with its dependencies (`net.java.dev.jna:jna` and `jna-platform` 5.14.0, `com.google.code.gson:gson` 2.10.1).
+The API also works without the Kraken client, from any Java 21 program on Windows. It's published to Kraken's Maven
+repository, which needs no account or token, and brings JNA and Gson with it:
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.kraken-plugins.com' }
+}
+
+dependencies {
+    // A Kraken version: its mappings cover the game builds that release supports
+    implementation 'com.github.kraken:kraken-native-api:0.1.5'
+}
+```
+
+The mappings are inside the jar, so a newer game build needs a newer version, or a folder of mappings passed to
+`GameSession.attach(pid, exe, mappingsDir)`.
 
 Start the game however you like, then find its process and attach:
 

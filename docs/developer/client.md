@@ -498,7 +498,7 @@ descriptor. Its behaviour is:
 * An item with [`@Unsupported`](../../client/src/main/java/com/kraken/client/plugins/config/Unsupported.java) is greyed
   out: its name and control are disabled, and both show a tooltip starting **Currently unsupported**, then the
   annotation's reason and the item's description. The value is still stored and read; the annotation marks a setting
-  of a ported plugin that the client can't act on yet ([Plugin ports](plugin-ports.md)).
+  of a ported plugin that the client can't act on yet.
 * A `Keybind` control shows the keybind. Clicked, it records the keys pressed together and stores them once they are
   all let go; Backspace or Delete stores `Keybind.NOT_SET`, and Escape or leaving the control keeps the old value.
 * **Reset** asks first, then unsets every item that isn't hidden. Hidden items hold plugin state, so Reset leaves them.

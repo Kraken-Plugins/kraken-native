@@ -14,12 +14,13 @@ and on demand (**Actions** > **Build** > **Run workflow**). It has three jobs:
    Temurin 21. `gradlew.bat build` runs the API's and the client's tests and builds `kraken_hook.dll` with the `msvc`
    preset, which the client jar carries. `:client:packageRelease` then packages the app (see [Packaging](#packaging))
    into `client/build/release/`, and those files are uploaded as the run's artifact, `kraken-<version>-windows-x64`,
-   kept for 14 days. Download it from the run's summary page to try a pull request's build. If a test fails, the test
-   reports are uploaded as `test-reports` instead.
+   kept for 14 days. Download it from the run's summary page to try a pull request's build. It also stages the API and
+   client jars for the [Maven repository](#the-maven-repository) as a second artifact, `kraken-<version>-maven`. If a
+   test fails, the test reports are uploaded as `test-reports` instead.
 3. **Publish the release** runs only for `master`, and only once the build has passed, so a release always carries
    files that passed the tests. On Linux, it downloads the files, writes `SHA256SUMS.txt`, writes the release notes
    (also shown on the run's summary page) and publishes the GitHub release, which tags the built commit
-   `v<version>`.
+   `v<version>`. Then it publishes the jars to the [Maven repository](#the-maven-repository).
 
 ## What a Release Holds
 
@@ -36,6 +37,35 @@ commits since the previous release tag. Commits are grouped by their [convention
 type: `feat` under Features, `fix` and `perf` under Fixes, everything else (including commits with no type) under
 Other Changes, with the scope in bold and a `!` breaking change marked **Breaking:**. Merge commits are left out; the commits they bring in are listed. Edit the notes
 on the release page afterwards if needed.
+
+## The Maven Repository
+
+Each release also publishes the API and the client to Kraken's Maven repository, `https://repo.kraken-plugins.com`, so
+plugins and tools compile against them without a checkout or a token
+([Sideloading a jar](../writing-plugins.md#sideloading-a-jar) shows a plugin's build):
+
+| Artifact | What it is |
+|---|---|
+| `com.github.kraken:kraken-native-api:<version>` | The API, with the bundled mappings. Brings JNA and Gson at run time |
+| `com.github.kraken:kraken-native-client:<version>` | The client, with `kraken_hook.dll`. Brings the API and Guice at compile time, so a plugin needs only this one `compileOnly` dependency |
+
+Each comes with its POM, Gradle module metadata and a sources jar.
+[`gradle/publishing.gradle`](../../gradle/publishing.gradle), which both projects apply, sets this up. The client applies
+`java-library` beside `application` so that the API and Guice, whose types plugins use, are `api` dependencies.
+
+* `./gradlew publishAllPublicationsToStagingRepository` writes the repository layout to `build/maven-repo`. The **Test
+  and package** job runs it on every build, so pull requests check the publishing too, and uploads the folder as the
+  `kraken-<version>-maven` artifact. Only that Windows job can build the DLL the client jar carries.
+* **Publish the release** copies the folder into the S3 bucket behind the repository,
+  `s3://kraken-bootstrap-static/maven/`, with the AWS CLI. It runs after the GitHub release, so players get a release
+  even while the repository's storage is unreachable; re-run the job to publish the jars then. It needs three
+  repository secrets, the same ones kraken-api's release uses: `SEAWEED_ACCESS_KEY`, `SEAWEED_SECRET_KEY` and
+  `SEAWEED_URL` (the S3 endpoint).
+* The staged `maven-metadata.xml` lists only the version being released and replaces the bucket's. Older versions'
+  files stay, so a build that names an exact older version still resolves. A version range only ever sees the newest
+  release: `0.1.+` stops resolving once the newest is 0.2.0, so plugins should name an exact version.
+* `./gradlew publishToMavenLocal` puts the same artifacts in `~/.m2` as `<version.txt>-SNAPSHOT`, for building a plugin
+  against a checkout.
 
 ## Versions
 

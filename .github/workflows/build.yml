@@ -1,6 +1,7 @@
 # Tests the API and client, builds kraken_hook.dll and packages Kraken for Windows on every push and pull request.
 # Every push to master is also released: the version comes from version.txt and the release tags, the commit is tagged
-# v<version>, and the GitHub release carries the files, install steps and the commits since the last release.
+# v<version>, and the GitHub release carries the files, install steps and the commits since the last release. The API
+# and the client jars go to the Maven repository plugins compile against, https://repo.kraken-plugins.com.
 # docs/developer/releasing.md has the details.
 name: Build
 
@@ -62,12 +63,13 @@ jobs:
         shell: pwsh
         run: if ($env:WIX) { Join-Path $env:WIX 'bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH }
 
-      # gradlew.bat, since the checkout gives the gradlew shell script Windows line endings
+      # gradlew.bat, since the checkout gives the gradlew shell script Windows line endings. The Maven repository layout
+      # (build/maven-repo) is staged on every run, so pull requests check the publishing too
       - name: Test, build and package
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: ./gradlew.bat build :client:packageRelease "-Pversion=$env:VERSION"
+        run: ./gradlew.bat build :client:packageRelease publishAllPublicationsToStagingRepository "-Pversion=$env:VERSION"
 
       - name: Upload the release files
         uses: actions/upload-artifact@v7
@@ -77,6 +79,16 @@ jobs:
           if-no-files-found: error
           # The zip and the installer are compressed already
           compression-level: 0
+          retention-days: 14
+
+      # The API and client jars with their POMs, sources and checksums, built with the kraken_hook.dll that only this
+      # runner can build
+      - name: Upload the Maven artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kraken-${{ needs.version.outputs.version }}-maven
+          path: build/maven-repo/
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload the test reports
@@ -147,3 +159,23 @@ jobs:
           else
             gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "Kraken $VERSION" --notes-file notes.md
           fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: kraken-${{ needs.version.outputs.version }}-maven
+          path: maven
+
+      # After the GitHub release, so players get the release even while the homelab's SeaweedFS is unreachable; re-run
+      # the job to publish then. The staged maven-metadata.xml lists only this version and replaces the one in the
+      # bucket, which keeps every older version's files: builds that name an exact older version still resolve, while
+      # version ranges only see this one
+      - name: Publish to the Maven repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SEAWEED_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SEAWEED_SECRET_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          # SeaweedFS's S3 gateway rejects the CRC32 trailer the AWS CLI adds by default
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          SEAWEED_URL: ${{ secrets.SEAWEED_URL }}
+        run: aws s3 cp maven s3://kraken-bootstrap-static/maven/ --recursive --endpoint-url "$SEAWEED_URL"

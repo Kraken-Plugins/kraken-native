@@ -179,7 +179,9 @@ public class HitpointsLoggerPlugin extends Plugin {
 }
 ```
 
-Put it in a package under `client/src/main/java/com/kraken/client/plugins/` and Kraken finds it at launch.
+To run it from a checkout, put it in a package under `client/src/main/java/com/kraken/client/plugins/` and Kraken
+finds it at launch. To run it in the installed app, build it into a jar and drop the jar in
+`~/.kraken-native/sideloaded-plugins`: see [Sideloading a jar](docs/writing-plugins.md#sideloading-a-jar).
 [Writing a plugin](docs/writing-plugins.md) covers settings, overlays, highlights and the client thread, and the
 [API guide](docs/api.md) covers what you can read.
 

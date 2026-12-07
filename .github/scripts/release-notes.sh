@@ -97,4 +97,8 @@ cat <<EOF
 | \`Kraken-$version-windows-x64.zip\` | The same app without installing |
 | \`kraken-api-$version.jar\` | The API on its own, for reading the game from your own tools |
 | \`SHA256SUMS.txt\` | The SHA-256 checksum of each file |
+
+## For Plugin Developers
+
+Plugins compile against \`com.github.kraken:kraken-native-client:$version\` from \`https://repo.kraken-plugins.com\`, and tools that only read the game against \`com.github.kraken:kraken-native-api:$version\`. [Sideloading a jar]($docs/writing-plugins.md#sideloading-a-jar) shows the build.
 EOF

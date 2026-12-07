@@ -29,9 +29,10 @@ Kraken also loads the plugins in every jar in `~/.kraken-native/sideloaded-plugi
 it attaches to the game. This works in the installed app too, with no options. The folder is read once Kraken has
 attached, so restart Kraken to load a new jar.
 
-The client and API aren't published to a Maven repository yet, so build the jar in a Gradle project of its own inside
-this build. Add `include 'my-plugin'` to `settings.gradle` and give `my-plugin/build.gradle` the client, the API and
-Guice as `compileOnly` dependencies, since Kraken has them when the plugin runs:
+A plugin to sideload is a Gradle project of its own, with no checkout of Kraken needed. It compiles against the client
+from Kraken's Maven repository, `https://repo.kraken-plugins.com`, which needs no account or token. The client brings
+the API and Guice with it, and `compileOnly` keeps all three out of your jar, since Kraken has them when the plugin
+runs:
 
 ```groovy
 plugins {
@@ -46,17 +47,22 @@ java {
 
 repositories {
     mavenCentral()
+    maven { url = 'https://repo.kraken-plugins.com' }
 }
 
 dependencies {
-    compileOnly project(':client')
-    compileOnly project(':api')
-    compileOnly 'com.google.inject:guice:7.0.0'
+    // The version of Kraken the plugin will run in: the Version row of the Kraken tab, or the release's name
+    compileOnly 'com.github.kraken:kraken-native-client:0.1.5'
 }
 ```
 
-`./gradlew :my-plugin:jar` writes the jar to `my-plugin/build/libs` (add `-x buildNativeHook` without a C++ compiler).
-Copy it into the folder.
+`./gradlew jar` writes the jar to `build/libs`; copy it into the folder. Lombok works as in any project: add
+`compileOnly` and `annotationProcessor` lines for `org.projectlombok:lombok`.
+
+To build against a checkout of Kraken instead, such as a change that isn't released yet, run
+`./gradlew publishToMavenLocal` in the checkout (add `-x buildNativeHook` without a C++ compiler), add `mavenLocal()` to
+the plugin's `repositories`, and use the checkout's version with `-SNAPSHOT`, such as `0.1.0-SNAPSHOT` for a
+`version.txt` of `0.1.0`.
 
 How the folder is loaded:
 

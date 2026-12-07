@@ -1,6 +1,10 @@
 plugins {
     id 'application'
+    // Plugins compile against the client: the api dependencies below are on their compile class path too
+    id 'java-library'
 }
+
+description = 'Embeds the native Old School RuneScape client and runs plugins in it'
 
 // The client's tests borrow the fake game the API's tests lay out, so the API's source sets must exist first
 evaluationDependsOn(':api')
@@ -16,16 +20,17 @@ repositories {
 }
 
 dependencies {
-    // The RuneLite-shaped native API this client embeds dev tools for
-    implementation project(':api')
+    // The RuneLite-shaped native API this client embeds dev tools for. Plugins use its types
+    api project(':api')
 
     implementation 'net.java.dev.jna:jna-platform:5.14.0'
     implementation 'com.formdev:flatlaf:3.5.4'
     implementation 'com.formdev:flatlaf-fonts-jetbrains-mono:2.304'
     implementation 'org.kordamp.ikonli:ikonli-swing:12.3.1'
     implementation 'org.kordamp.ikonli:ikonli-materialdesign2-pack:12.3.1'
-    // Dependency injection: the injector builds and wires the frame, its panels and the game launcher
-    implementation 'com.google.inject:guice:7.0.0'
+    // Dependency injection: the injector builds and wires the frame, its panels and the game launcher. Every plugin is
+    // a Guice module and injects its services
+    api 'com.google.inject:guice:7.0.0'
     // Finds the built-in plugins (@PluginDescriptor classes under com.kraken.client.plugins)
     implementation 'io.github.classgraph:classgraph:4.8.180'
     // Plugins' saved lists, such as Ground Markers' marked tiles, are JSON
@@ -58,6 +63,14 @@ tasks.withType(JavaExec).configureEach {
 
 // The injected native hook, kraken_hook.dll, built from C++ with CMake and bundled into the jar
 apply from: 'native-hook.gradle'
+
+apply from: rootProject.file('gradle/publishing.gradle')
+
+// The sources jar holds the sources, not the kraken_hook.dll that buildNativeHook stages among the resources
+tasks.named('sourcesJar') {
+    exclude 'native/**'
+    mustRunAfter 'buildNativeHook'
+}
 
 // Kraken.exe with its own Java runtime, zipped and as an installer, for the GitHub release
 apply from: 'packaging.gradle'

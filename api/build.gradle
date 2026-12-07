@@ -3,6 +3,7 @@ plugins {
 }
 
 group = 'com.kraken'
+description = 'Reads the game state of the native Old School RuneScape client (osclient.exe) from outside its process'
 
 java {
     toolchain {
@@ -33,6 +34,8 @@ dependencies {
 test {
     useJUnitPlatform()
 }
+
+apply from: rootProject.file('gradle/publishing.gradle')
 
 // Gameval sources: com.kraken.api.gameval is a copy of RuneLite's net.runelite.api.gameval, written by
 // ./gradlew :api:generateGameval. Run it by hand when the cache revision moves; it is not part of the build.
