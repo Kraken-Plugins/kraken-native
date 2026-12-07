@@ -16,7 +16,7 @@
 
 ---
 
-Kraken Native brings RuneLite-style plugins to the official C++ client (`osclient.exe`) that ships with the Jagex
+Kraken Native brings RuneLite style plugins to the official C++ client (`osclient.exe`) that ships with the Jagex
 Launcher. It starts the game inside a window of its own, with a sidebar of plugins, dev tools and settings, and reads
 the game's state through a Java API shaped like RuneLite's. Plugins draw overlays and highlights in the game, and
 react to events such as `GameTick`, `NpcSpawned` or `StatChanged`.
