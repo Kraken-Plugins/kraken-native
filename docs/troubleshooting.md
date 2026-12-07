@@ -84,6 +84,20 @@ the messages above.
 Hover over **failed** for the reason, and look in the console for the full error. A plugin that fails to start is
 switched off; switch it on again once the cause is fixed.
 
+### A sideloaded plugin isn't listed
+
+Kraken reads `~/.kraken-native/sideloaded-plugins` once it has attached, so restart it after adding a jar. The console
+has a line for each jar:
+
+| Console message | What it means |
+|---|---|
+| `Sideloaded [MyPlugin] from my-plugin.jar` | Loaded; it's in the Plugins tab |
+| `Sideloaded jar my-plugin.jar has no plugins` | No public top-level class with `@PluginDescriptor`, or the file isn't a jar |
+| `Not loading ... from old.jar: it's loaded from new.jar` | Two jars hold the plugin; the more recently modified one is used. Delete the other while Kraken is closed |
+| `Not loading ...: the client has it already` | The class has the same name as one of Kraken's, which always wins. Rename its package |
+| `Not loading plugin MyPlugin: it depends on ..., which it can't see` | It depends on a plugin in another jar. Put both in one jar |
+| `Can't load ... from my-plugin.jar` | The class doesn't link, usually because the jar was built against another version of Kraken or needs a library it doesn't include |
+
 ## The Native Hook
 
 Kraken needs its native hook to attach. If it can't be injected, the console shows `Could not inject the native hook

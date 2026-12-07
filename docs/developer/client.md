@@ -278,7 +278,23 @@ author sees is in [Writing a Plugin](../writing-plugins.md).
 
 `loadCorePlugins` scans `com.kraken.client.plugins` with ClassGraph. It takes every top-level class that carries
 `@PluginDescriptor`. Nested classes are skipped, which is how the test fakes stay out of the scan.
-`loadPlugins(parent, classes)` is the entry point for `--plugin` classes.
+`loadPlugins(parent, classes)` is the entry point for `--plugin` classes and sideloaded ones. `KrakenClient` loads the
+three sets in that order (core, `--plugin`, sideloaded) in its attach listener, then starts the plugins.
+
+[`SideloadedPlugins.load(folder)`](../../client/src/main/java/com/kraken/client/plugins/SideloadedPlugins.java) reads
+`SideloadedPlugins.FOLDER` (`~/.kraken-native/sideloaded-plugins`), creating it if needed. It never throws:
+
+* Jars are taken most recently modified first, then by name. Subfolders and other files are ignored.
+* ClassGraph scans each jar on its own (`overrideClasspath`) for public top-level `@PluginDescriptor` classes (as
+  in the core scan, ClassGraph skips non-public classes by default), which load
+  through a `URLClassLoader` per jar, named after the jar, whose parent is the client's class loader. Delegation is
+  parent first, so a class the client has resolves to the client's copy; such classes are logged and dropped.
+* A plugin class name already taken from an earlier (newer) jar is logged and skipped.
+* A jar with nothing to load has its class loader closed again. The others stay open for the session: there is no
+  unloading.
+
+Because each jar has its own loader, a `@PluginDependency` on a plugin in another jar names a class the plugin's loader
+can't find, and reading it throws `TypeNotPresentException`. `loadPlugins` checks for that first.
 
 For each class, `loadPlugins` applies these rules:
 
@@ -286,6 +302,7 @@ For each class, `loadPlugins` applies these rules:
 * An abstract class is skipped silently.
 * A `developerPlugin` is skipped unless `--developer-mode` is on.
 * A class that is already loaded is skipped, so loading the same class twice loads it once.
+* A class with a `@PluginDependency` its class loader can't resolve is logged and skipped (`dependenciesResolve`).
 
 The remaining classes are sorted by name, then placed so that every dependency comes first (`dependencyOrder`). A class
 whose dependency isn't in the set is logged as **Not loading plugin X: it depends on Y, which can't be loaded**, and it

@@ -5,6 +5,7 @@ import com.google.inject.Injector;
 import com.kraken.client.callback.NativeEventServer;
 import com.kraken.client.plugins.Plugin;
 import com.kraken.client.plugins.PluginManager;
+import com.kraken.client.plugins.SideloadedPlugins;
 import com.kraken.client.ui.KrakenFrame;
 import com.kraken.client.ui.Theme;
 import com.kraken.client.ui.overlay.FpsOverlay;
@@ -26,6 +27,8 @@ import javax.swing.*;
  *   <li>{@code --plugin} loads a plugin class besides the built-in ones (repeat it for several);
  *   <li>{@code --developer-mode} also loads plugins marked {@code developerPlugin}.
  * </ul>
+ *
+ * <p>The plugins in the jars in {@link SideloadedPlugins#FOLDER} load after those.
  */
 @Log(topic = "kraken")
 public class KrakenClient {
@@ -82,6 +85,7 @@ public class KrakenClient {
         attacher.addAttachListener(session -> {
             pluginManager.loadCorePlugins(session);
             pluginManager.loadPlugins(session, options.plugins());
+            pluginManager.loadPlugins(session, SideloadedPlugins.load(SideloadedPlugins.FOLDER));
             pluginManager.startPlugins();
         });
 

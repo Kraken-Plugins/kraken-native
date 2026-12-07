@@ -158,7 +158,9 @@ Type in the search box to filter by name, description or tag. Each row has:
   details. A plugin that fails to start is switched off.
 
 Hover over a plugin's name to read its description. Plugins only appear once Kraken has attached to the game. The
-built-in plugins are described in [Plugins](plugins.md).
+built-in plugins are described in [Plugins](plugins.md). Plugins from jars you put in
+`~/.kraken-native/sideloaded-plugins` are listed with them after the next launch; see
+[Sideloading a jar](writing-plugins.md#sideloading-a-jar).
 
 ### World Hopper
 
@@ -314,6 +316,7 @@ are dropped meanwhile, and highlights, menu rules, visibility rules and drawings
 | Where | What |
 |---|---|
 | `~/.kraken-native/settings.properties` | Every setting: Kraken's, each plugin's, which plugins are on, where overlays are, the window's last size and place. Change it with `kraken.settings` |
+| `~/.kraken-native/sideloaded-plugins` | Created empty when Kraken first attaches. Kraken loads the plugins in the jars you put there; see [Sideloading a jar](writing-plugins.md#sideloading-a-jar) |
 | Windows registry, `HKEY_CURRENT_USER\Software\JavaSoft\Prefs\com\kraken\client\ui\devtools` | Which dev tools are on, their options and window positions |
 | `%TEMP%\kraken_hook*.dll` | A copy of the native hook, extracted on every launch. The game holds it open, so the copy can't always be deleted when Kraken exits; old ones are safe to delete |
 

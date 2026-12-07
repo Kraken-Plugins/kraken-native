@@ -154,7 +154,9 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
 - Logging: `java.util.logging` via Lombok `@Log(topic = "kraken")`, shown in the in-app console. `lombok.config` copies
   `@Named` onto generated constructors.
 - Plugins (`plugins.Plugin`, `@PluginDescriptor`, `@PluginDependency`): `PluginManager` finds top-level descriptors
-  under `com.kraken.client.plugins` (one package each), gives each a child of the session injector, and starts/stops
+  under `com.kraken.client.plugins` (one package each); `SideloadedPlugins` loads those in the jars in
+  `~/.kraken-native/sideloaded-plugins`, a parent-first class loader per jar, newest jar first (tests compile their
+  jars with `javax.tools`). `PluginManager` gives each plugin a child of the session injector, and starts/stops
   them on the EDT via `@Named("edt")` (tests pass `Runnable::run`). On/off state: config group `kraken`, key = the
   lower-cased simple class name. Tests build the session injector from `new GameSession(memory, mapping, bus)`.
 - Config (`plugins.config`): `ConfigManager.getConfig` proxies a `@ConfigGroup` interface, changes post

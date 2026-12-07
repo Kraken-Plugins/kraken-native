@@ -47,7 +47,8 @@ import java.util.logging.Level;
  * <ul>
  *   <li><b>Discovery.</b> {@link #loadCorePlugins} finds every top-level {@link PluginDescriptor} class under
  *       {@code com.kraken.client.plugins}; {@link #loadPlugins} takes classes from anywhere (the developer launcher's
- *       {@code --plugin}). Developer plugins only load with {@code --developer-mode}.
+ *       {@code --plugin}, and the jars {@link SideloadedPlugins} loads). Developer plugins only load with
+ *       {@code --developer-mode}.
  *   <li><b>Injection.</b> Each plugin gets a child of the injector it's loaded with (in the client, the session
  *       injector, which binds the attached game), with the plugin bound and installed as a module, plus the
  *       {@link Plugin#getPublicModule() public module} of each plugin it depends on.
@@ -121,8 +122,8 @@ public class PluginManager {
 
     /**
      * Loads plugin classes: creates each, in dependency order, and gives it its injector. A class already loaded is
-     * skipped; one that can't be created, or whose dependency isn't available, is logged and skipped; one whose
-     * injector can't be built is listed as failed.
+     * skipped; one that can't be created, or whose dependency isn't available (or isn't even visible to its class
+     * loader), is logged and skipped; one whose injector can't be built is listed as failed.
      *
      * @param parent  the parent of each plugin's injector: in the client, the session injector
      * @param classes {@link Plugin} subclasses with a {@link PluginDescriptor}
@@ -139,7 +140,7 @@ public class PluginManager {
                 continue;
             }
             if (Modifier.isAbstract(clazz.getModifiers()) || descriptor.developerPlugin() && !developerMode
-                    || loaded.containsKey(clazz)) {
+                    || loaded.containsKey(clazz) || !dependenciesResolve(clazz)) {
                 continue;
             }
             candidates.add(clazz.asSubclass(Plugin.class));
@@ -443,6 +444,30 @@ public class PluginManager {
             place(clazz, candidates, placed, failed, new HashSet<>(), order);
         }
         return order;
+    }
+
+    /**
+     * Whether the class loader of a plugin class can find every class its {@link PluginDependency}s name. One that
+     * can't, such as a sideloaded plugin depending on a plugin in another jar, is logged.
+     *
+     * @param clazz the plugin class
+     * @return true if every dependency's class was found
+     */
+    private static boolean dependenciesResolve(Class<?> clazz) {
+        try {
+            for (PluginDependency dependency : clazz.getAnnotationsByType(PluginDependency.class)) {
+                dependency.value();
+            }
+            return true;
+        } catch (TypeNotPresentException e) {
+            log.warning("Not loading plugin " + clazz.getSimpleName() + ": it depends on " + e.typeName()
+                    + ", which it can't see");
+            return false;
+        } catch (LinkageError e) {
+            log.log(Level.WARNING, "Not loading plugin " + clazz.getSimpleName() + ": its dependencies can't be read",
+                    e);
+            return false;
+        }
     }
 
     private static boolean place(Class<? extends Plugin> clazz, Set<Class<? extends Plugin>> candidates,

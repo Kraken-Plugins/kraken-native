@@ -23,8 +23,56 @@ public static void main(String[] args) throws Exception {
 }
 ```
 
-The client and API aren't published to a Maven repository yet, so code outside the `plugins` package still has to be
-built alongside them, for example in a Gradle project of its own inside this build that depends on `project(':client')`.
+### Sideloading a Jar
+
+Kraken also loads the plugins in every jar in `~/.kraken-native/sideloaded-plugins`, a folder it creates the first time
+it attaches to the game. This works in the installed app too, with no options. The folder is read once Kraken has
+attached, so restart Kraken to load a new jar.
+
+The client and API aren't published to a Maven repository yet, so build the jar in a Gradle project of its own inside
+this build. Add `include 'my-plugin'` to `settings.gradle` and give `my-plugin/build.gradle` the client, the API and
+Guice as `compileOnly` dependencies, since Kraken has them when the plugin runs:
+
+```groovy
+plugins {
+    id 'java'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly project(':client')
+    compileOnly project(':api')
+    compileOnly 'com.google.inject:guice:7.0.0'
+}
+```
+
+`./gradlew :my-plugin:jar` writes the jar to `my-plugin/build/libs` (add `-x buildNativeHook` without a C++ compiler).
+Copy it into the folder.
+
+How the folder is loaded:
+
+* A plugin is any public top-level class in a jar with a `@PluginDescriptor`, in any package.
+* Each jar has a class loader of its own. Its classes see Kraken, the API, Kraken's libraries and the jar's other
+  classes, but no other jar's. Put any other library your plugin needs inside its jar (a fat jar). A plugin can depend
+  on a built-in plugin or on one in its own jar, but not on one in another jar.
+* A class Kraken has already always comes from Kraken, so a jar can't replace a built-in plugin or one of Kraken's
+  libraries.
+* When two jars hold the same plugin class, it's loaded from the jar modified most recently, so a new build dropped
+  next to an old one wins.
+* Kraken keeps a jar open while it runs, so Windows won't let you replace or delete it until Kraken is closed.
+* Build against the version of Kraken that will run the jar. The installed app carries only the parts of Java that
+  Kraken uses itself, so a plugin that needs another Java module fails to load there.
+
+The console says what was loaded from each jar, and why anything was skipped.
 
 ## A First Plugin
 
