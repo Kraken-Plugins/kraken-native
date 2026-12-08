@@ -67,7 +67,8 @@ jobs:
         with:
           token: ${{ secrets.NATIVE_MAPPINGS_TOKEN || github.token }}
 
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv publishes no moving major tags (no v10), only exact versions
+      - uses: astral-sh/setup-uv@v10.4.2
 
       # Downloads osclient.exe and decides the mode: new (map it and open a pull request), mapped (the default branch
       # has its mapping) or proposed (an open pull request branch has it)
