@@ -32,8 +32,9 @@ and on demand (**Actions** > **Build** > **Run workflow**). It has three jobs:
 | `SHA256SUMS.txt` | The SHA-256 checksum of each file |
 
 [`.github/scripts/release-notes.sh`](../../.github/scripts/release-notes.sh) writes the notes: how to install Kraken
-and get started, links to the user guides at the release's tag, the game versions the bundled mappings cover, and the
-commits since the previous release tag. Commits are grouped by their [conventional commit](https://www.conventionalcommits.org/)
+and get started, links to the user guides at the release's tag, the game versions the bundled mappings cover, the
+commits since the previous release tag, and where plugin developers start: the release's Maven coordinates and
+[`examples/example-plugin`](../../examples/example-plugin/README.md) at the release's tag. Commits are grouped by their [conventional commit](https://www.conventionalcommits.org/)
 type: `feat` under Features, `fix` and `perf` under Fixes, everything else (including commits with no type) under
 Other Changes, with the scope in bold and a `!` breaking change marked **Breaking:**. Merge commits are left out; the commits they bring in are listed. Edit the notes
 on the release page afterwards if needed.

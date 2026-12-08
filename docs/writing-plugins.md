@@ -59,6 +59,10 @@ dependencies {
 `./gradlew jar` writes the jar to `build/libs`; copy it into the folder. Lombok works as in any project: add
 `compileOnly` and `annotationProcessor` lines for `org.projectlombok:lombok`.
 
+[`examples/example-plugin`](../examples/example-plugin/README.md) is such a project, ready to copy. Besides building
+the jar, its `runKraken` task starts Kraken and the game with the plugin loaded straight from the build, in the Kraken
+version it compiles against, and its `sideload` task copies the jar into the folder.
+
 To build against a checkout of Kraken instead, such as a change that isn't released yet, run
 `./gradlew publishToMavenLocal` in the checkout (add `-x buildNativeHook` without a C++ compiler), add `mavenLocal()` to
 the plugin's `repositories`, and use the checkout's version with `-SNAPSHOT`, such as `0.1.0-SNAPSHOT` for a

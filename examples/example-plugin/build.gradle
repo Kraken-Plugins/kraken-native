@@ -1,0 +1,71 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.example'
+version = '1.0.0'
+
+java {
+    // Kraken runs on Java 21
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+    // Kraken's releases. Needs no account or token
+    maven {
+        url = 'https://repo.kraken-plugins.com'
+        content {
+            includeGroup 'com.github.kraken'
+        }
+    }
+}
+
+sourceSets {
+    // src/launcher holds the main that runKraken, or an IDE, starts Kraken from. It runs with the whole client and
+    // its libraries, which stay out of the plugin's own classpath and jar
+    launcher {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+dependencies {
+    // The client brings the API and Guice with it. compileOnly keeps all three out of the plugin jar, since Kraken has
+    // them when the plugin runs
+    compileOnly "com.github.kraken:kraken-native-client:${krakenVersion}"
+    launcherImplementation "com.github.kraken:kraken-native-client:${krakenVersion}"
+
+    compileOnly 'org.projectlombok:lombok:1.18.30'
+    annotationProcessor 'org.projectlombok:lombok:1.18.30'
+    launcherCompileOnly 'org.projectlombok:lombok:1.18.30'
+    launcherAnnotationProcessor 'org.projectlombok:lombok:1.18.30'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// ./gradlew runKraken starts Kraken and the game with the plugin loaded straight from this build, alongside the
+// built-in plugins. --debug-jvm waits for a debugger on port 5005. --args replaces the arguments below, for instance
+// --args="--developer-mode D:\Games\osclient.exe" for a game that isn't in the Jagex Launcher's folder
+tasks.register('runKraken', JavaExec) {
+    group = 'kraken'
+    description = 'Starts Kraken and the game with this plugin loaded.'
+    classpath = sourceSets.launcher.runtimeClasspath
+    mainClass = 'com.example.ExamplePluginLauncher'
+    args '--developer-mode'
+    // Hands -Dkraken.* options given to Gradle on to Kraken, such as -Dkraken.settings=<file>
+    systemProperties System.properties.findAll { it.key.toString().startsWith('kraken.') }
+}
+
+// ./gradlew sideload copies the jar into the folder the installed Kraken loads plugins from. Kraken reads the folder
+// when it attaches to the game, and holds the jars it loaded open until it closes, so close Kraken first
+tasks.register('sideload', Copy) {
+    group = 'kraken'
+    description = 'Copies the plugin jar into the installed Kraken\'s sideloaded plugins folder.'
+    from tasks.named('jar')
+    into new File(System.getProperty('user.home'), '.kraken-native/sideloaded-plugins')
+}

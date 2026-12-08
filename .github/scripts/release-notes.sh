@@ -100,5 +100,16 @@ cat <<EOF
 
 ## For Plugin Developers
 
-Plugins compile against \`com.github.kraken:kraken-native-client:$version\` from \`https://repo.kraken-plugins.com\`, and tools that only read the game against \`com.github.kraken:kraken-native-api:$version\`. [Sideloading a jar]($docs/writing-plugins.md#sideloading-a-jar) shows the build.
+EOF
+
+# A run for a release made before the examples existed leaves them out rather than link to a folder its tag lacks
+if [[ -d examples/example-plugin ]]; then
+  cat <<EOF
+The quickest start is [examples/example-plugin]($repo_url/tree/$tag/examples/example-plugin), a plugin project to copy. Its \`runKraken\` task starts Kraken and the game with your plugin loaded straight from the build, and its \`sideload\` task copies the jar into the installed Kraken. Set \`krakenVersion=$version\` in its \`gradle.properties\` to build for this release.
+
+EOF
+fi
+
+cat <<EOF
+Plugins compile against \`com.github.kraken:kraken-native-client:$version\` from \`https://repo.kraken-plugins.com\`, and tools that only read the game against \`com.github.kraken:kraken-native-api:$version\`. [Writing a plugin]($docs/writing-plugins.md) covers settings, overlays, drawing on the scene and acting on the game, and [Sideloading a jar]($docs/writing-plugins.md#sideloading-a-jar) shows how the installed Kraken loads plugin jars.
 EOF

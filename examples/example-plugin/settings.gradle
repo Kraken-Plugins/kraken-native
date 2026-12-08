@@ -1,0 +1,16 @@
+plugins {
+    // Downloads the JDK 21 that build.gradle asks for when it isn't installed
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0'
+}
+
+rootProject.name = 'example-plugin'
+
+// Builds and runs against a checkout of kraken-native instead of a release, picking up changes to the checkout as
+// they're made. Point it at the checkout ('../..' from this folder in the repo). runKraken then builds
+// kraken_hook.dll, which needs a C++ compiler (client/src/main/native/kraken_hook/README.md in the checkout).
+// includeBuild('../..') {
+//     dependencySubstitution {
+//         substitute module('com.github.kraken:kraken-native-client') using project(':client')
+//         substitute module('com.github.kraken:kraken-native-api') using project(':api')
+//     }
+// }

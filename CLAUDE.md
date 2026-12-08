@@ -27,6 +27,7 @@ From the repo root (Gradle provisions JDK 21):
 ./gradlew :api:generateGameval [-PgamevalCommit=<sha>]    # regenerates com.kraken.api.gameval; never edit it by hand
 ./gradlew :client:packageZip                              # Kraken.exe + jlink'd Java 21 (jpackage), zipped; packageRelease adds the installer (WiX 3)
 ./gradlew publishToMavenLocal                             # com.github.kraken:kraken-native-{api,client} into ~/.m2, for plugins built against a checkout
+./gradlew -p examples/example-plugin runKraken            # standalone plugin project (own settings.gradle): released client from Maven, launcher source set
 ```
 
 `version.txt` holds the release line (`settings.gradle` makes local builds its `-SNAPSHOT`). `.github/workflows/build.yml`
