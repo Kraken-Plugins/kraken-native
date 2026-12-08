@@ -1,0 +1,30 @@
+# Rebuilds the docs site when the docs it copies from master change. kraken-frontend's scripts/sync-docs.py lists the
+# copied files; keep the paths below in step with it.
+name: Docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - README.md
+      - docs/**
+      - updater/README.md
+      - client/src/main/native/kraken_hook/README.md
+
+permissions: {}
+
+jobs:
+  rebuild-site:
+    name: Rebuild the docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send docs-updated to kraken-frontend
+        env:
+          GH_TOKEN: ${{ secrets.FRONTEND_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::FRONTEND_DISPATCH_TOKEN is not set, so the docs site was not rebuilt"
+            exit 0
+          fi
+          gh api repos/Kraken-Plugins/kraken-frontend/dispatches -f event_type=docs-updated
