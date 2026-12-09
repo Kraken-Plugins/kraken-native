@@ -498,7 +498,8 @@ class NativeProtocolTest {
     }
 
     /**
-     * Versions of every mapping bundled with the API, so a mapping is checked here as soon as it is added.
+     * Versions of every mapping on the test classpath, the ones the API ships and the 241.3 test mapping, so a mapping
+     * is checked here as soon as it is added.
      *
      * @return the versions, such as {@code "241.3"}, oldest first
      */

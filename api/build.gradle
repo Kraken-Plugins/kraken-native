@@ -37,11 +37,13 @@ test {
 
 apply from: rootProject.file('gradle/publishing.gradle')
 
-// Gameval sources: com.kraken.api.gameval is a copy of RuneLite's net.runelite.api.gameval, written by
-// ./gradlew :api:generateGameval. Run it by hand when the cache revision moves; it is not part of the build.
+// Gameval sources: com.kraken.api.gameval is a copy of the classes below from RuneLite's net.runelite.api.gameval,
+// written by ./gradlew :api:generateGameval. Run it by hand when the cache revision moves; it is not part of the build.
 // The default pins runelite/runelite "Update GameVals to 2026-10-14-rev241", the gameval update for client rev 241.
-// Override with -PgamevalCommit=<sha>.
+// Override with -PgamevalCommit=<sha>. Add a class to gamevalClasses when code needs it.
 def gamevalDefaultCommit = '4baec1bd46db1e3b42c6902dbdf85d686d40f394'
+def gamevalClasses = ['InterfaceID', 'InventoryID', 'ItemID', 'NpcID', 'SpotanimID', 'SpriteID', 'VarClientID',
+                      'VarPlayerID', 'VarbitID']
 
 tasks.register('generateGameval') {
     group = 'kraken'
@@ -51,6 +53,7 @@ tasks.register('generateGameval') {
     def rawBase = "https://raw.githubusercontent.com/runelite/runelite/${commit}"
     def srcDir = 'runelite-api/src/main/java/net/runelite/api/gameval'
     def outDir = layout.projectDirectory.dir('src/main/java/com/kraken/api/gameval').asFile
+    def names = gamevalClasses.collect { it + '.java' }
 
     doLast {
         def fetch = { String url ->
@@ -59,13 +62,6 @@ tasks.register('generateGameval') {
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
             conn.inputStream.getText('UTF-8')
-        }
-
-        def listing = new groovy.json.JsonSlurper().parseText(
-                fetch("https://api.github.com/repos/runelite/runelite/contents/${srcDir}?ref=${commit}"))
-        def names = listing.findAll { it.type == 'file' && it.name.endsWith('.java') }*.name.sort()
-        if (names.isEmpty()) {
-            throw new GradleException("No gameval .java files listed for runelite/runelite ${commit}")
         }
 
         def license = fetch("${rawBase}/LICENSE").replace('\r\n', '\n').trim()

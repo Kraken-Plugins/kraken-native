@@ -74,7 +74,7 @@ public sealed interface HighlightTarget {
     /**
      * Every object of a type.
      *
-     * @param id the object id, as in {@code gameval.ObjectID}
+     * @param id the object (loc type) id
      * @return the target
      */
     static LocType locType(int id) {

@@ -66,8 +66,8 @@ and hops between them.
 | [Updater](docs/updater.md) (`updater/`)                           | Working          | Maps each new game build, so the API knows where to find everything in memory                                               |
 | [Native hook](docs/client.md#the-native-hook) (`kraken_hook.dll`) | Working          | Loaded into the game by the client, to report events as they happen, draw in the game and run menu actions                  |
 
-The repository includes the mappings for game versions 241.3, 241.4, 242.1, 242.3 and 243.1. When the game updates,
-[run the updater](docs/updater.md) to make one for the new build.
+The API's mappings are in `api/src/main/resources/mappings/`, and each release's notes list the game versions it
+supports. When the game updates, [run the updater](docs/updater.md) to make one for the new build.
 
 ## Download
 
@@ -151,11 +151,12 @@ This builds the downloadable app, `Kraken.exe` with its own Java, into `client/b
 
 Each game build needs a mapping. When Jagex ships a new client, Kraken's status line says there's no mapping for it,
 and no plugins load. Install the Kraken release that supports the new build. From a checkout, you can also make the
-mapping yourself with the updater, then run Kraken again:
+mapping yourself with the updater, giving it the mapping already in `api/src/main/resources/mappings/` as
+`<previous>`, then run Kraken again:
 
 ```powershell
 cd updater
-uv run native-updater run --previous ../api/src/main/resources/mappings/241.3.json
+uv run native-updater run --previous ../api/src/main/resources/mappings/<previous>.json
 ```
 
 [Mapping a new game build](docs/updater.md) covers setting up Ghidra, reading the results and checking the mapping

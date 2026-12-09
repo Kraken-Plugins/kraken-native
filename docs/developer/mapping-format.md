@@ -3,8 +3,9 @@
 The mapping is the file the updater and the API share. Each client build has one, at
 `api/src/main/resources/mappings/<version>.json`, and it holds only values: byte offsets, global and function
 addresses, enum values, and native event hook sites. The updater writes it ([updater.md](updater.md)). The API and the
-client read it through [`Mapping`](../../api/src/main/java/com/kraken/api/mapping/Mapping.java). The bundled 241.3 file
-is the reference example below. Its values are 241.3 values, and the updater re-finds them for each build.
+client read it through [`Mapping`](../../api/src/main/java/com/kraken/api/mapping/Mapping.java). The 241.3 file, kept
+as the tests' fixture in `api/src/test/resources/mappings/`, is the reference example below. Its values are 241.3
+values, and the updater re-finds them for each build.
 
 ```mermaid
 flowchart LR
@@ -342,7 +343,7 @@ The format is a contract between two programs, so a change touches both sides. M
 | a new top-level section | `emit.build_mapping` and `emit.flatten`, `Mapping.java`, the updater's `tests/test_golden.py` (it checks the exact top-level key set), and the API's `MappingTest` |
 | a new value shape (for example, a new `events` field) | `emit.fmt`, `Mapping.EventHook` or the accessor that reads it, `NativeEventServer.build`, and the client's `NativeProtocolTest` |
 | a renamed or moved key | the spec key, the mapping key, the reader, `GameFixture` (the fake memory uses the seed offsets), and any probe check that names the key |
-| a value that moves in a new build | regenerate `mappings/241.3.json` with the updater, and update `updater/corpus/241.3.golden.json` in the same change |
+| a value that moves in a new build | regenerate the new build's `mappings/<version>.json` with the updater; if a recipe change moves a value of the corpus build, update `updater/corpus/241.3.golden.json` in the same change |
 
 The rules that keep the contract simple:
 
@@ -350,5 +351,6 @@ The rules that keep the contract simple:
 - Keep offsets and RVAs as hex strings. Keep enum values as JSON integers.
 - Add a new key as optional on the Java side. Use `optionalOffset`, `offsetOr` or `has`, so an older mapping still attaches.
   Make a key required only when every reader path that uses it cannot run without it.
-- Tests for the API read the bundled 241.3 mapping (`TestSupport.seedMapping`). They use the same offsets the fake game
-  is built with, so a change in the mapping shows up as a test failure, not as a silent wrong read.
+- Tests for the API read the 241.3 test mapping (`api/src/test/resources/mappings`, `TestSupport.seedMapping`). They
+  use the same offsets the fake game is built with, so a change in the mapping shows up as a test failure, not as a
+  silent wrong read.

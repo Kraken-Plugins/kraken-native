@@ -348,7 +348,7 @@ print([hex(c.value) for c in cands])   # ['0x3a8']
 
 ### Step 6: The Mapping and the Golden Corpus
 
-In `structs.Actor` of [`api/src/main/resources/mappings/241.3.json`](../../api/src/main/resources/mappings/241.3.json)
+In `structs.Actor` of [`api/src/test/resources/mappings/241.3.json`](../../api/src/test/resources/mappings/241.3.json)
 the mapping holds:
 
 ```json

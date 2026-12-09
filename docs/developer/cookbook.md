@@ -30,8 +30,8 @@ The golden tests skip unless the corpus build's binary and `program.db` are cach
 skip, not a pass: say so when reporting results.
 
 The API's tests use [`GameFixture`](../../api/src/test/java/com/kraken/api/GameFixture.java), a fake game laid out in
-memory at the bundled 241.3 offsets. They test the plumbing, not the offsets: only the updater's golden tests and a
-live check prove a value is right.
+memory at the offsets of the 241.3 test mapping. They test the plumbing, not the offsets: only the updater's golden
+tests and a live check prove a value is right.
 
 ## Mapping a New Game Build
 

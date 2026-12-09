@@ -44,7 +44,7 @@ class WorldLayerTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        client = new Client(new Zeros(), Objects.requireNonNull(Mapping.bundled("241.3"), "bundled 241.3 mapping"));
+        client = new Client(new Zeros(), Objects.requireNonNull(Mapping.bundled("241.3"), "241.3 test mapping"));
         client.getHighlights().setInvoker(batch -> {
         });
         client.getDrawList().setHook(new DrawHook() {

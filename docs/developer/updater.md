@@ -713,7 +713,7 @@ The exit code looks at every spec key, internal ones included. An internal key t
 read-only, and it runs only from Windows:
 
 ```text
-native-updater probe --mapping ../api/src/main/resources/mappings/241.3.json --display-name NAME
+native-updater probe --mapping ../api/src/main/resources/mappings/<version>.json --display-name NAME
 ```
 
 - **Identity.** It finds the one `osclient.exe` process. It hashes the running exe's path and refuses to run unless the

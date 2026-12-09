@@ -12,7 +12,7 @@ flowchart LR
         GH["Ghidra export"] --> DB[("program.db")]
         DB --> STR["strategies, consensus,<br/>invariants"]
     end
-    MAP[("mappings/241.3.json")]
+    MAP[("mappings/#lt;version#gt;.json")]
     subgraph JVM["Kraken client process (Java 21)"]
         CL["client/<br/>frame, plugins, dev tools"]
         API["api/<br/>GameSession, Client, events"]

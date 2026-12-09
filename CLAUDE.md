@@ -141,9 +141,10 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
 - Adding a Lua read: take the handler RVA from `analysis.json`, map each constant it uses to a mapping key (adding a
   spec recipe if needed), and replay the steps in the struct's reader (or `Client`), under RuneLite's name if it has
   one. Javadoc names the Lua function and any deliberate divergence.
-- Tests: `GameFixture` lays out a fake game in `FakeMemory` at the bundled 241.3 offsets, so tests cover plumbing, not
-  offsets. Extend it for new reads. Tests sit in the tested class's package and use `new Client(game.memory, game.map)`.
-  The client module's tests can use it too.
+- Tests: `GameFixture` lays out a fake game in `FakeMemory` at the offsets of the 241.3 test mapping
+  (`api/src/test/resources/mappings`, a fixture, not shipped), so tests cover plumbing, not offsets. Extend it for new
+  reads. Tests sit in the tested class's package and use `new Client(game.memory, game.map)`. The client module's
+  tests can use it too.
 
 ## Client
 

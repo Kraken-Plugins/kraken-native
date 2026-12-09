@@ -67,9 +67,9 @@ for (NPC npc : client.getNpcs()) {
 
 ### Game Constants
 
-`com.kraken.api.gameval` holds the game's ids by name: `ItemID`, `NpcID`, `ObjectID`, `InterfaceID`, `InventoryID`,
-`VarbitID`, `VarPlayerID`, `VarClientID`, `AnimationID`, `SpotanimID`, `SpriteID` and `DBTableID`. They're generated
-from RuneLite's constants for the current game revision.
+`com.kraken.api.gameval` holds the game's ids by name: `ItemID`, `NpcID`, `InterfaceID`, `InventoryID`, `VarbitID`,
+`VarPlayerID`, `VarClientID`, `SpotanimID` and `SpriteID`. They're generated from RuneLite's constants for the current
+game revision.
 
 ## How Reads Behave
 

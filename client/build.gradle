@@ -42,7 +42,7 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    // GameFixture and FakeMemory: a fake game laid out at the bundled 241.3 offsets
+    // GameFixture, FakeMemory and the 241.3 test mapping: a fake game laid out at the 241.3 offsets
     testImplementation project(':api').sourceSets.test.output
 }
 

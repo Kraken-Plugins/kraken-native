@@ -10,7 +10,7 @@ import java.io.UncheckedIOException;
 import java.util.Objects;
 
 /**
- * A stand-in for the attached game for tests: a session over the bundled 241.3 mapping and a memory image that reads
+ * A stand-in for the attached game for tests: a session over the 241.3 test mapping and a memory image that reads
  * zeros, so it reports no game state and its poll loop never starts.
  */
 public final class AttachedGame {
@@ -47,7 +47,7 @@ public final class AttachedGame {
             }
         };
         try {
-            return new GameSession(zeros, Objects.requireNonNull(Mapping.bundled("241.3"), "bundled 241.3 mapping"),
+            return new GameSession(zeros, Objects.requireNonNull(Mapping.bundled("241.3"), "241.3 test mapping"),
                     bus);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

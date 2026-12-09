@@ -14,7 +14,7 @@ flowchart TB
     Y["Memory interface<br/>ProcessMemory in production,<br/>FakeMemory in tests"]
     J["JNA<br/>OpenProcess, ReadProcessMemory,<br/>Toolhelp module list"]
     X["osclient.exe memory"]
-    M["Mapping<br/>mappings/241.3.json"]
+    M["Mapping<br/>mappings/#lt;version#gt;.json"]
     P --> D --> R --> Y --> J --> X
     R -.->|"offsets, read in constructors"| M
 ```
@@ -109,7 +109,7 @@ A fake needs those four methods. `FakeMemory` implements them over a list of all
 1. `ClientBuild.of(exe)` reads the file, finds the `VS_FIXEDFILEINFO` block (signature `0xFEEF04BD`), and takes the
    version as `major.minor` from `dwFileVersionMS`, for example `241.3`. It also hashes the file with SHA-256. The
    updater's `pe.py` reads the version the same way, and the two must change together.
-2. `mappingFor(build)` loads `mappings/241.3.json` from the classpath (`Mapping.bundled`), or from a folder if
+2. `mappingFor(build)` loads `mappings/<version>.json` from the classpath (`Mapping.bundled`), or from a folder if
    a caller passes one (`mappingFor(build, dir)`).
 3. The mapping's `sha256` must match the build's (case-insensitively). A mapping made from another binary throws
    `UnsupportedBuildException` with a hint to re-run the updater.
@@ -839,9 +839,10 @@ The events themselves, and the order they're posted in, are in [`events.md`](eve
 
 Tests run headless. Nothing attaches to a process.
 
-`GameFixture` lays out a small fake game in a `FakeMemory`, using the 241.3 mapping (`TestSupport.seedMapping()`). It
-writes each field at `map.offset(...)`, so the tests check how the plumbing reads memory. They don't check the
-offsets themselves: the mapping is the input, and a live check against a running client is what confirms it.
+`GameFixture` lays out a small fake game in a `FakeMemory`, using the 241.3 test mapping
+(`api/src/test/resources/mappings/241.3.json`, `TestSupport.seedMapping()`). It writes each field at
+`map.offset(...)`, so the tests check how the plumbing reads memory. They don't check the offsets themselves: the
+mapping is the input, and a live check against a running client is what confirms it.
 
 The fixture holds:
 

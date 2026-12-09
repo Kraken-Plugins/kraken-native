@@ -84,7 +84,7 @@ flowchart LR
 | [`guard.h`](../../client/src/main/native/kraken_hook/src/core/guard.h) | The SEH guards around every call into the client and the GL draw |
 | [`highlights.py`](../../updater/src/native_updater/highlights.py) | Finds the script-op dispatcher, the channel store and the config layout |
 | [`90-draw.yaml`](../../updater/src/native_updater/spec/90-draw.yaml) | Fingerprints and keys for the highlight, present, frame-step and endFrame functions and the GL device fields |
-| [`241.3.json`](../../api/src/main/resources/mappings/241.3.json) | The 241.3 values the API reads |
+| [`241.3.json`](../../api/src/test/resources/mappings/241.3.json) | The 241.3 values the API reads |
 
 ## Highlights
 

@@ -142,7 +142,7 @@ public abstract sealed class TileObject permits WallObject, DecorativeObject, Ga
     /**
      * The object's id.
      *
-     * @return the object (loc type) id, as in {@code gameval.ObjectID}
+     * @return the object (loc type) id
      */
     public int getId() {
         return loc.id();

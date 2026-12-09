@@ -53,10 +53,11 @@ uv run native-updater run
 The first `uv run` sets up the updater's environment, which takes a few seconds. The run maps the client in the Jagex
 Launcher's default install folder; pass `--binary "D:\Games\OSRS\osclient.exe"` to map another copy.
 
-When you're mapping an update, also give it the previous build's mapping:
+When you're mapping an update, also give it the previous build's mapping, the one already in
+`api/src/main/resources/mappings/`:
 
 ```powershell
-uv run native-updater run --previous ../api/src/main/resources/mappings/241.3.json
+uv run native-updater run --previous ../api/src/main/resources/mappings/<previous>.json
 ```
 
 It reuses what it learned about the old build to find values that moved, and prints every value that changed. This
@@ -68,7 +69,7 @@ To map a build the launcher hasn't installed, download it from the Jagex CDN the
 ```powershell
 uv run native-updater fetch --dest D:\builds\new                                 # the build the launcher installs now
 uv run native-updater fetch --environment production-last --dest D:\builds\old   # the one before it
-uv run native-updater run --binary D:\builds\new\osclient.exe --previous ../api/src/main/resources/mappings/241.3.json
+uv run native-updater run --binary D:\builds\new\osclient.exe --previous ../api/src/main/resources/mappings/<previous>.json
 ```
 
 `fetch` prints the build's version and SHA-256, and which bundled mapping, if any, was made from it.
@@ -146,7 +147,7 @@ found and has your name, and so on. It only reads, and it
 refuses to run unless the running `osclient.exe` matches the mapping's SHA-256.
 
 ```powershell
-uv run native-updater probe --mapping ../api/src/main/resources/mappings/241.3.json --display-name "<your display name>"
+uv run native-updater probe --mapping ../api/src/main/resources/mappings/<version>.json --display-name "<your display name>"
 ```
 
 It prints PASS, FAIL or SKIP per check and exits with `2` if any check fails. `--display-name` enables the name check.

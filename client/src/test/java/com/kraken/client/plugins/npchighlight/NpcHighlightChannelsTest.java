@@ -45,7 +45,7 @@ class NpcHighlightChannelsTest {
     @BeforeEach
     void setUp() throws IOException {
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        mapping = Objects.requireNonNull(Mapping.bundled("241.3"), "bundled 241.3 mapping");
+        mapping = Objects.requireNonNull(Mapping.bundled("241.3"), "241.3 test mapping");
         client = new Client(new Zeros(), mapping);
     }
 
