@@ -41,7 +41,7 @@ class ChatHistoryTests(unittest.TestCase):
         0x1000, 0x2000, 0x2400, 0x2800, 0x2c00, 0x3000, 0x3400, 0x3800, 0x3c00)
 
     def add(self, line_key=True):
-        """(type, name, text, sender): finds the type's buffer, adds a line to it, files the line under its id."""
+        """(type, name, sender, text): finds the type's buffer, adds a line to it, files the line under its id."""
         key = ["MOV R9,qword ptr [R14]", "MOV EAX,dword ptr [R9 + 0x10]"] if line_key else ["MOV EAX,EDI"]
         return [
             "MOV EDI,ECX", "MOV R13,RDX", "MOV R12,R8", "MOV R15,R9",
@@ -54,17 +54,17 @@ class ChatHistoryTests(unittest.TestCase):
             "RET",
         ]
 
-    def fill(self, sender=True):
-        """(line, type, name, text, sender): a fresh id, the cycle, the type, then each string unless it is the field."""
-        tail = ["MOV RDX,qword ptr [RSP + 0x50]", "LEA RCX,[RDI + 0xa0]", "CMP RDX,RCX", "JZ @no_sender",
-                "CALL @assign", ":no_sender"] if sender else []
+    def fill(self, text=True):
+        """(line, type, name, sender, text): a fresh id, the cycle, the type, then each string unless it is the field."""
+        tail = ["MOV RDX,qword ptr [RSP + 0x50]", "LEA RCX,[RDI + 0xa0]", "CMP RDX,RCX", "JZ @no_text",
+                "CALL @assign", ":no_text"] if text else []
         return [
             "MOV RDI,RCX", "MOV RSI,R9", "MOV R14,R8", "MOV EBX,EDX", "LEA RCX,[RSP + 0x30]", "CALL @next_id",
             f"MOV EAX,dword ptr [{g(CYCLE)}]", "MOV dword ptr [RDI + 0x8],EAX", "MOV dword ptr [RDI + 0x40],EBX",
             "LEA R9,[RDI + 0x48]", "CMP R14,R9", "JZ @no_name", "MOV RDX,R14", "MOV RCX,R9", "CALL @assign",
             ":no_name",
-            "LEA RCX,[RDI + 0x70]", "CMP RSI,RCX", "JZ @no_text", "MOV RDX,RSI", "CALL @assign",
-            ":no_text",
+            "LEA RCX,[RDI + 0x70]", "CMP RSI,RCX", "JZ @no_sender", "MOV RDX,RSI", "CALL @assign",
+            ":no_sender",
             *tail,
             "RET",
         ]
@@ -75,11 +75,11 @@ class ChatHistoryTests(unittest.TestCase):
         return [f"MOV R8,qword ptr [{g(buckets + 8)}]", f"MOV RAX,qword ptr [{g(buckets)}]",
                 "MOV RAX,qword ptr [RAX + RSI*0x8]", "RET"]
 
-    def program(self, line_key=True, sender=True, second_adder=False):
+    def program(self, line_key=True, text=True, second_adder=False):
         labels = {}
         parts = {
             self.ADD: assemble(self.ADD, self.add(line_key), labels),
-            self.FILL: assemble(self.FILL, self.fill(sender), labels),
+            self.FILL: assemble(self.FILL, self.fill(text), labels),
             self.BUF_INSERT: self.insert(BUFFERS),
             self.LINE_INSERT: self.insert(LINES),
             self.BUF_ADD: ["MOV RCX,qword ptr [RCX + 0x8]", "CALL @fill", "RET"],
@@ -107,7 +107,7 @@ class ChatHistoryTests(unittest.TestCase):
         s = self.session()
         out = {k: v[0] for k, v in chat.chat_history(s, {}).items()}
         self.assertEqual(out, {"functions.chatAddLine": self.ADD, "ChatLine.type": 0x40, "ChatLine.cycle": 0x8,
-                               "ChatLine.name": 0x48, "ChatLine.text": 0x70, "ChatLine.sender": 0xa0,
+                               "ChatLine.name": 0x48, "ChatLine.sender": 0x70, "ChatLine.text": 0xa0,
                                "global.chatLines.nextId": COUNTER, "global.chatLines.buckets": LINES,
                                "global.chatLines.bucketCount": LINES + 8})
         self.assertEqual(s.notes, [])
@@ -118,7 +118,7 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertTrue(any("2 functions call the ON_CHAT_TRANSMIT wrappers" in n for n in s.notes), s.notes)
 
     def test_a_line_without_a_third_string_leaves_the_layout_out(self):
-        s = self.session(sender=False)
+        s = self.session(text=False)
         out = chat.chat_history(s, {})
         self.assertEqual(set(out), {"functions.chatAddLine"})
         self.assertTrue(any("0 functions under" in n for n in s.notes), s.notes)

@@ -490,8 +490,8 @@
       "type": "0x40",
       "cycle": "0x8",
       "name": "0x48",
-      "text": "0x70",
-      "sender": "0xa0"
+      "text": "0xa0",
+      "sender": "0x70"
     },
     "Hitmark": {
       "size": "0xc",

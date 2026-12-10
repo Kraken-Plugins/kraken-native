@@ -1,71 +1,71 @@
 {
-  "version": "243.1",
-  "sha256": "e470c533a26e78793e2bd326dab0ee6424475558a38719595f464a8bca534e4e",
+  "version": "243.2",
+  "sha256": "14e4001a1357a8d097d6235266099dcf9c1f1faaf3cae75d60888cd0ce038b73",
   "globals": {
-    "client": "0xeaff30",
-    "cycle": "0xeaff2c",
-    "varps": "0x15b6450",
-    "varpsBits": "0x15b6468",
-    "varpCount": "0xeda3c4",
-    "varbitMaskTable": "0xb50910",
-    "configCache": "0xeda460",
-    "cameraControlled": "0xeaff53",
-    "cameraTarget": "0xd110e8",
-    "inventories.buckets": "0x15a7948",
-    "inventories.bucketCount": "0x15a7950",
-    "scriptRunner": "0x15a7cf0",
-    "chatLines.buckets": "0x15a78d8",
-    "chatLines.bucketCount": "0x15a78e0",
-    "chatLines.nextId": "0xeafeb0"
+    "client": "0xeb1030",
+    "cycle": "0xeb102c",
+    "varps": "0x15b7548",
+    "varpsBits": "0x15b7560",
+    "varpCount": "0xedb4c4",
+    "varbitMaskTable": "0xb51910",
+    "configCache": "0xedb558",
+    "cameraControlled": "0xeb1053",
+    "cameraTarget": "0xd120e8",
+    "inventories.buckets": "0x15a8a68",
+    "inventories.bucketCount": "0x15a8a70",
+    "scriptRunner": "0x15a8df0",
+    "chatLines.buckets": "0x15a89d0",
+    "chatLines.bucketCount": "0x15a89d8",
+    "chatLines.nextId": "0xeb0fb0"
   },
   "structs": {
     "Client": {
       "gameState": "0x2160",
-      "loginToken": "0x3360",
-      "tickCount": "0x31e0",
-      "skillLevel": "0x3398",
-      "skillBase": "0x33fc",
-      "skillXp": "0x3460",
+      "loginToken": "0x3370",
+      "tickCount": "0x31f0",
+      "skillLevel": "0x33a8",
+      "skillBase": "0x340c",
+      "skillXp": "0x3470",
       "skillIndexMax": "0x19",
-      "statsValidGate": "0x413f64",
-      "worldFlags": "0x30e4",
-      "varcs": "0x417ce8",
-      "worlds": "0xc9f8",
-      "worlds.map": "0xca10",
-      "topLevelWorld": "0xcac0",
-      "localPlayerIndex": "0xcc8c",
-      "localPlayerWorldId": "0xcc90",
-      "followerVarps": "0xcc98",
-      "followerVarpsEnd": "0xcca0",
-      "friendManager": "0x4848",
-      "friendsChat": "0x4790",
-      "playerIndexCount": "0xcd10",
-      "playerIndices": "0xcd14",
-      "camera.pos": "0x89608",
-      "camera.lookAt": "0x89680",
-      "camera.angles": "0x8961c",
+      "statsValidGate": "0x413f74",
+      "worldFlags": "0x30f4",
+      "varcs": "0x417cf8",
+      "worlds": "0xca08",
+      "worlds.map": "0xca20",
+      "topLevelWorld": "0xcad0",
+      "localPlayerIndex": "0xcc9c",
+      "localPlayerWorldId": "0xcca0",
+      "followerVarps": "0xcca8",
+      "followerVarpsEnd": "0xccb0",
+      "friendManager": "0x4858",
+      "friendsChat": "0x47a0",
+      "playerIndexCount": "0xcd20",
+      "playerIndices": "0xcd24",
+      "camera.pos": "0x89618",
+      "camera.lookAt": "0x89690",
+      "camera.angles": "0x8962c",
       "renderer": "0x90",
-      "zoomA": "0x4878",
-      "zoomB": "0x485c",
-      "actorSteps": "0x2718",
-      "interfaces.buckets": "0x413d00",
-      "interfaces.bucketCount": "0x413d08",
-      "subInterfaces.buckets": "0x413be0",
-      "subInterfaces.bucketCount": "0x413be8",
-      "interfaceStore": "0x413c18",
-      "renderCycle": "0x41343c",
-      "mapLoader": "0x49e8",
-      "minimenu": "0x413430",
-      "projectiles": "0xccb0",
-      "keyedProjectiles": "0xccc8",
-      "destination": "0x40eaf0",
-      "connection": "0x31e8",
-      "pluginGate": "0x4186d0",
-      "topLevelInterface": "0x413c08",
-      "ifEvents.buckets": "0x413db0",
-      "ifEvents.bucketCount": "0x413db8",
-      "currentWorld": "0x32fc",
-      "highlightManager": "0x896c0"
+      "zoomA": "0x4888",
+      "zoomB": "0x486c",
+      "actorSteps": "0x2728",
+      "interfaces.buckets": "0x413d10",
+      "interfaces.bucketCount": "0x413d18",
+      "subInterfaces.buckets": "0x413bf0",
+      "subInterfaces.bucketCount": "0x413bf8",
+      "interfaceStore": "0x413c28",
+      "renderCycle": "0x41344c",
+      "mapLoader": "0x49f8",
+      "minimenu": "0x413440",
+      "projectiles": "0xccc0",
+      "keyedProjectiles": "0xccd8",
+      "destination": "0x40eb00",
+      "connection": "0x31f8",
+      "pluginGate": "0x4186e0",
+      "topLevelInterface": "0x413c18",
+      "ifEvents.buckets": "0x413dc0",
+      "ifEvents.bucketCount": "0x413dc8",
+      "currentWorld": "0x330c",
+      "highlightManager": "0x896d0"
     },
     "Varcs": {
       "entries": "0x48",
@@ -490,8 +490,8 @@
       "type": "0x40",
       "cycle": "0x8",
       "name": "0x48",
-      "text": "0x70",
-      "sender": "0xa0"
+      "text": "0xa0",
+      "sender": "0x70"
     },
     "Hitmark": {
       "size": "0xc",
@@ -749,227 +749,227 @@
     }
   },
   "functions": {
-    "worldToScreen": "0x180880",
-    "npcLookup": "0x119ec0",
-    "playerLookup": "0x119890",
-    "setSequence": "0xa2400",
-    "locTypeLoader": "0x5fe800",
-    "npcTypeLoader": "0x6031a0",
-    "objTypeLoader": "0x607580",
-    "varbitRead": "0x5be220",
-    "minimenuRun": "0x322910",
-    "minimenuViewRebuild": "0x3225c0",
-    "minimenuNodeDestroy": "0x330fb0",
-    "minimenuNodeReserve": "0x3318e0",
-    "minimenuTextAssign": "0xe6550",
-    "menuNpcOp": "0x32e6d0",
-    "menuLocOp": "0x32d5a0",
-    "menuObjOp": "0x2d9b30",
-    "menuPlayerOp": "0x2da830",
-    "menuWalk": "0x32cdd0",
-    "menuNpcTargetOp": "0x32e4c0",
-    "menuLocTargetOp": "0x32d2c0",
-    "menuObjTargetOp": "0x2d99b0",
-    "menuPlayerTargetOp": "0x2da650",
-    "menuComponentOp": "0x2dd930",
-    "menuComponentTargetOp": "0x2dd580",
-    "menuComponentSelect": "0x2dce20",
-    "menuComponentPause": "0x2dd430",
-    "menuComponentButton": "0x2dcd40",
-    "menuComponentToggle": "0x2dd220",
-    "menuComponentSet": "0x2dd320",
-    "menuComponentClose": "0x2dd210",
-    "packetCreate": "0x68ba10",
+    "worldToScreen": "0x1815e0",
+    "npcLookup": "0x11a5c0",
+    "playerLookup": "0x119f90",
+    "setSequence": "0xa2510",
+    "locTypeLoader": "0x5ff590",
+    "npcTypeLoader": "0x603f30",
+    "objTypeLoader": "0x608310",
+    "varbitRead": "0x5befb0",
+    "minimenuRun": "0x3236d0",
+    "minimenuViewRebuild": "0x323380",
+    "minimenuNodeDestroy": "0x331d70",
+    "minimenuNodeReserve": "0x3326a0",
+    "minimenuTextAssign": "0xe6630",
+    "menuNpcOp": "0x32f490",
+    "menuLocOp": "0x32e360",
+    "menuObjOp": "0x2da8f0",
+    "menuPlayerOp": "0x2db5f0",
+    "menuWalk": "0x32db90",
+    "menuNpcTargetOp": "0x32f280",
+    "menuLocTargetOp": "0x32e080",
+    "menuObjTargetOp": "0x2da770",
+    "menuPlayerTargetOp": "0x2db410",
+    "menuComponentOp": "0x2de6f0",
+    "menuComponentTargetOp": "0x2de340",
+    "menuComponentSelect": "0x2ddbe0",
+    "menuComponentPause": "0x2de1f0",
+    "menuComponentButton": "0x2ddb00",
+    "menuComponentToggle": "0x2ddfe0",
+    "menuComponentSet": "0x2de0e0",
+    "menuComponentClose": "0x2ddfd0",
+    "packetCreate": "0x68c7a0",
     "packetWriteShort": "0x46940",
     "packetWriteByte": "0x46850",
     "packetWriteInt": "0x46870",
     "packetWriteString": "0x3f830",
-    "packetSend": "0x1593a0",
-    "packetRelease": "0x68bb70",
+    "packetSend": "0x15a100",
+    "packetRelease": "0x68c900",
     "setVarcInt": "0x33d00",
     "setVarcString": "0x33fc0",
-    "dispatchEvent": "0xc6a30",
-    "clientCycle": "0x5a620",
-    "setGameState": "0x5d230",
-    "npcInfoDecode": "0x9a420",
-    "playerInfoDecode": "0xe6980",
-    "playerAdd": "0x301b40",
-    "playerRemove": "0x9f410",
-    "objAdd": "0x765b0",
-    "objDel": "0x768d0",
-    "objCount": "0x76b20",
-    "projectileCtor": "0xa4a60",
-    "projectileStep": "0xa4bf0",
-    "projectileListUpdate": "0xc8440",
-    "executeScript": "0x124020",
-    "executeScriptInner": "0x124830",
+    "dispatchEvent": "0xc6b40",
+    "clientCycle": "0x5a630",
+    "setGameState": "0x5d240",
+    "npcInfoDecode": "0x9a530",
+    "playerInfoDecode": "0xe6a60",
+    "playerAdd": "0x302900",
+    "playerRemove": "0x9f520",
+    "objAdd": "0x766c0",
+    "objDel": "0x769e0",
+    "objCount": "0x76c30",
+    "projectileCtor": "0xa4b70",
+    "projectileStep": "0xa4d00",
+    "projectileListUpdate": "0xc8550",
+    "executeScript": "0x124d60",
+    "executeScriptInner": "0x125570",
     "scriptLookup": "0x32f00",
-    "scriptSwapLocals": "0x1232a0",
-    "ifOpenSub": "0x86ea0",
-    "ifCloseSub": "0x87090",
-    "renderViewWndProc": "0x6e43f0",
+    "scriptSwapLocals": "0x123fe0",
+    "ifOpenSub": "0x86fb0",
+    "ifCloseSub": "0x871a0",
+    "renderViewWndProc": "0x6e51c0",
     "ifListenerClear": "0x45110",
     "stringAssign": "0x4c540",
-    "ifInvalidate": "0x7dff0",
-    "highlightNpcOn": "0x2e0050",
-    "highlightNpcOff": "0x2e1f50",
-    "highlightNpcTypeOn": "0x2e05c0",
-    "highlightNpcTypeOff": "0x2e2440",
-    "highlightTileOn": "0x2e0440",
-    "highlightTileOff": "0x2e2230",
-    "highlightPlayerOn": "0x2e0370",
-    "highlightPlayerOff": "0x2e21d0",
-    "highlightLocOn": "0x2e0110",
-    "highlightLocOff": "0x2e1fb0",
-    "highlightLocTypeOn": "0x2e08e0",
-    "highlightLocTypeOff": "0x2e2490",
-    "highlightObjOn": "0x2e0240",
-    "highlightObjOff": "0x2e20c0",
-    "highlightObjTypeOn": "0x2e0f70",
-    "highlightObjTypeOff": "0x2e24e0",
-    "highlightChannelClear": "0x2df6b0",
-    "highlightChannelConfigure": "0x362fb0",
-    "present": "0xa67ca0",
-    "appUpdate": "0x92afe0",
-    "renderEndFrame": "0xa600e0"
+    "ifInvalidate": "0x7e100",
+    "highlightNpcOn": "0x2e0e10",
+    "highlightNpcOff": "0x2e2d10",
+    "highlightNpcTypeOn": "0x2e1380",
+    "highlightNpcTypeOff": "0x2e3200",
+    "highlightTileOn": "0x2e1200",
+    "highlightTileOff": "0x2e2ff0",
+    "highlightPlayerOn": "0x2e1130",
+    "highlightPlayerOff": "0x2e2f90",
+    "highlightLocOn": "0x2e0ed0",
+    "highlightLocOff": "0x2e2d70",
+    "highlightLocTypeOn": "0x2e16a0",
+    "highlightLocTypeOff": "0x2e3250",
+    "highlightObjOn": "0x2e1000",
+    "highlightObjOff": "0x2e2e80",
+    "highlightObjTypeOn": "0x2e1d30",
+    "highlightObjTypeOff": "0x2e32a0",
+    "highlightChannelClear": "0x2e0470",
+    "highlightChannelConfigure": "0x363d70",
+    "present": "0xa68a40",
+    "appUpdate": "0x92bd80",
+    "renderEndFrame": "0xa60e80"
   },
   "events": {
     "ON_GAME_TICK": [
       {
-        "fn": "0xc6a30",
+        "fn": "0xc6b40",
         "idArg": 0,
         "args": 1
       }
     ],
     "ON_SCREEN_RESIZE": [
       {
-        "fn": "0xc6a30",
+        "fn": "0xc6b40",
         "idArg": 0,
         "args": 1
       }
     ],
     "ON_DIALOG_ABORT": [
       {
-        "fn": "0xc6a30",
+        "fn": "0xc6b40",
         "idArg": 0,
         "args": 1
       }
     ],
     "ON_MINIMENU_REBUILD": [
       {
-        "fn": "0xc6a30",
+        "fn": "0xc6b40",
         "idArg": 0,
         "args": 1
       }
     ],
     "ON_GAME_STATE_CHANGED": [
       {
-        "fn": "0xc7b30",
+        "fn": "0xc7c40",
         "id": 39,
         "args": 2
       }
     ],
     "ON_NPC_LOAD": [
       {
-        "fn": "0xc9f60",
+        "fn": "0xca070",
         "idArg": 0,
         "args": 3
       }
     ],
     "ON_NPC_UNLOAD": [
       {
-        "fn": "0xc9f60",
+        "fn": "0xca070",
         "idArg": 0,
         "args": 3
       }
     ],
     "ON_LOC_LOAD": [
       {
-        "fn": "0xca150",
+        "fn": "0xca260",
         "id": 40,
         "args": 4
       }
     ],
     "ON_LOC_UNLOAD": [
       {
-        "fn": "0xca2b0",
+        "fn": "0xca3c0",
         "id": 41,
         "args": 4
       }
     ],
     "ON_VARBIT_UPDATE": [
       {
-        "fn": "0xc92d0",
+        "fn": "0xc93e0",
         "id": 46,
         "args": 3
       }
     ],
     "ON_IF_LOAD": [
       {
-        "fn": "0x13d220",
+        "fn": "0x13df60",
         "id": 47,
         "args": 3
       }
     ],
     "ON_CLIENTSCRIPT": [
       {
-        "fn": "0xc8fd0",
+        "fn": "0xc90e0",
         "id": 38,
         "args": 3
       }
     ],
     "ON_TARGET_ENTER": [
       {
-        "fn": "0x332450",
+        "fn": "0x333210",
         "idArg": 0,
         "args": 2
       }
     ],
     "ON_TARGET_LEAVE": [
       {
-        "fn": "0x332450",
+        "fn": "0x333210",
         "idArg": 0,
         "args": 2
       }
     ],
     "ON_NPC_OP": [
       {
-        "fn": "0x333ea0",
+        "fn": "0x334c60",
         "idArg": 0,
         "args": 4
       }
     ],
     "ON_LOC_OP": [
       {
-        "fn": "0x334090",
+        "fn": "0x334e50",
         "id": 24,
         "args": 4
       }
     ],
     "ON_TILE_OP": [
       {
-        "fn": "0x333ca0",
+        "fn": "0x334a60",
         "id": 25,
         "args": 3
       }
     ],
     "ON_PLAYER_OP": [
       {
-        "fn": "0x333ea0",
+        "fn": "0x334c60",
         "idArg": 0,
         "args": 4
       }
     ],
     "ON_OBJ_OP": [
       {
-        "fn": "0x334290",
+        "fn": "0x335050",
         "id": 27,
         "args": 4
       }
     ],
     "ON_COMPONENT_OP": [
       {
-        "fn": "0x333ea0",
+        "fn": "0x334c60",
         "idArg": 0,
         "args": 4
       }
@@ -997,7 +997,7 @@
     ],
     "ON_CHAT_TRANSMIT": [
       {
-        "fn": "0x658f0",
+        "fn": "0x65900",
         "id": 14,
         "args": 1
       }
@@ -1030,14 +1030,14 @@
         "args": 1
       },
       {
-        "fn": "0x65da0",
+        "fn": "0x65db0",
         "id": 15,
         "args": 1
       }
     ],
     "ON_FRIEND_CHANNEL_TRANSMIT": [
       {
-        "fn": "0x65df0",
+        "fn": "0x65e00",
         "id": 20,
         "args": 1
       }
@@ -1049,7 +1049,7 @@
         "args": 1
       },
       {
-        "fn": "0x65e40",
+        "fn": "0x65e50",
         "id": 18,
         "args": 1
       }

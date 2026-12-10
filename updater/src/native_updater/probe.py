@@ -551,7 +551,7 @@ def run_checks(r, log):
         ok("subInterfaces", bool(subs) and not bad and bool(inventory) and not bad_modes and top_ok,
            f"{len(subs)} sub-interfaces, all between open groups; inventory opened in {inventory}; modes "
            f"{sorted({t for _, _, t in subs})}; top-level {top}" if not bad
-           else f"entries outside the open groups: {[(f'{c >> 16}:{c & 0xffff}', g) for c, g, _ in bad][:5]}")
+           else f"entries outside the open groups: {[(f'{c >> 16}:{c & 0xffff}', g) for c, g in bad][:5]}")
 
     # Chat: the newest lines, looked up by id below the next id. Logged in, the welcome message is there at least; every
     # line has a chat type, text and a cycle no later than now.

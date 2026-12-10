@@ -1,6 +1,6 @@
 """The client's chat history, for ChatMessage (docs/developer/events.md).
 
-Every chat line goes through one function, (type, name, text, sender), the three strings as eastl strings. It finds
+Every chat line goes through one function, (type, name, sender, text), the three strings as eastl strings. It finds
 the type's history buffer (a ring of 100 lines, in a global hash map keyed by type), reuses the buffer's oldest line
 or makes a new one, fills the line in, files it under its id in a second global hash map (id to line), then raises
 ON_CHAT_TRANSMIT through its dedicated deferred wrapper, whose only caller it is. Filling a line in takes a fresh id
@@ -8,16 +8,16 @@ from a global counter (the counter's old value is the line's id; a list node the
 client cycle and the type into the line, and copies the three strings into it, each behind an `&src != &field` check.
 
   chat_history   functions.chatAddLine: the one caller of the ON_CHAT_TRANSMIT wrappers with a fixed id.
-                 ChatLine.{type, cycle, name, text, sender}: in the function under it (at most three calls deep) that
+                 ChatLine.{type, cycle, name, sender, text}: in the function under it (at most three calls deep) that
                  stores its second argument and global.cycle into the struct its first argument points at and compares
-                 its third and fourth arguments with the addresses of fields of it (the name and the text). The sender
+                 its third and fourth arguments with the addresses of fields of it (the name and the sender). The text
                  is the third field copied with the same string-assign call.
                  global.chatLines.nextId: the global int one of that function's callees increments.
                  global.chatLines.{buckets, bucketCount}: the id-to-line map. The add function calls two hash map
                  inserts on global maps (a load of [[B] + index*8] and of [B + 8]); the one keyed by the type (its
                  first argument) is the buffer map, the other the line map.
 
-Output keys: functions.chatAddLine (internal), ChatLine.{type, cycle, name, text, sender}, global.chatLines.{buckets,
+Output keys: functions.chatAddLine (internal), ChatLine.{type, cycle, name, sender, text}, global.chatLines.{buckets,
 bucketCount, nextId}.
 """
 from .analysis.provenance import Add, Arg, Deref, Global
@@ -81,8 +81,8 @@ FIELD_NOTES = {
     "type": "where the line-filling function stores its type argument",
     "cycle": "where it stores global.cycle",
     "name": "the field it compares its name argument's address with before copying",
-    "text": "the field it compares its text argument's address with before copying",
-    "sender": "the third field it copies a string into with the same call",
+    "sender": "the field it compares its sender argument's address with before copying",
+    "text": "the third field it copies a string into with the same call",
 }
 
 
@@ -105,15 +105,15 @@ def line_fields(facts, cycle):
                 if a == Arg(2):
                     out.setdefault("name", (b.off, cmp.rva))
                 elif a == Arg(3):
-                    out.setdefault("text", (b.off, cmp.rva))
+                    out.setdefault("sender", (b.off, cmp.rva))
     if len(out) != 4:
         return None
     copies = [c for c in facts.calls if c.target is not None and c.args and _field(c.args[0]) is not None]
     assign = {c.target for c in copies if _field(c.args[0]) == out["name"][0]}
-    others = [c for c in copies if c.target in assign and _field(c.args[0]) not in (out["name"][0], out["text"][0])]
+    others = [c for c in copies if c.target in assign and _field(c.args[0]) not in (out["name"][0], out["sender"][0])]
     if len(assign) != 1 or len({_field(c.args[0]) for c in others}) != 1:
         return None
-    out["sender"] = (_field(others[0].args[0]), others[0].rva)
+    out["text"] = (_field(others[0].args[0]), others[0].rva)
     return out
 
 

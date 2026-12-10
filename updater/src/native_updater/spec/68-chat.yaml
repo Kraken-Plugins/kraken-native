@@ -2,14 +2,14 @@
 # every poll and looks each new id up in the id-to-line map; the hook DLL's ON_CHAT_TRANSMIT raise, which the add
 # function fires right after filing a line, makes it read at once.
 #
-# Every chat line goes through one function, (type, name, text, sender). It finds the type's history buffer (a ring of
+# Every chat line goes through one function, (type, name, sender, text). It finds the type's history buffer (a ring of
 # 100 lines, in a global hash map keyed by type), reuses the buffer's oldest line or makes a new one, fills it in
 # (a fresh id from a global counter, the client cycle, the type and the three strings), files it under its id in a
 # second global hash map, then raises ON_CHAT_TRANSMIT through its dedicated deferred wrapper (extractor
 # `chat_history`, chat.py).
 keys:
   - key: functions.chatAddLine
-    type: "void(i32 type, const eastl.string* name, const eastl.string* text, const eastl.string* sender)"
+    type: "void(i32 type, const eastl.string* name, const eastl.string* sender, const eastl.string* text)"
     priority: P1
     internal: true
     doc: Adds a line to the chat history and raises ON_CHAT_TRANSMIT; the anchor the line's layout and the maps are

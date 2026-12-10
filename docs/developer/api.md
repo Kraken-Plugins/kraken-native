@@ -439,7 +439,7 @@ records. Each one is a separate reader.
   an unset option, and `playerOpPriorities` (`+0x958`), a byte each, set for an option listed below Walk here.
 * **Chat.** The `chatLines.buckets` and `chatLines.bucketCount` globals hold a hash_map from line id to `ChatLine`. The
   `chatLines.nextId` global is the next id. A `ChatLine` has its type at `+0x40`, its cycle at `+0x8`, and its name,
-  text and sender as EASTL strings at `+0x48`, `+0x70` and `+0xA0`. Lines added between two reads have ids from the
+  sender and text as EASTL strings at `+0x48`, `+0x70` and `+0xA0`. Lines added between two reads have ids from the
   earlier counter up to the current one.
 * **Projectiles and graphics objects.** `Client.projectiles` is an embedded list of `Projectile` records, and
   `Client.keyedProjectiles` is an embedded hash_map of the ones the server can retarget, keyed by the key it sent.

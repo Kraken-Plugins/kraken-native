@@ -2621,7 +2621,7 @@ public final class GameFixture {
     public int addChatLine(int type, String name, String text, String sender) {
         long nextIdAddress = MODULE_BASE + map.global("chatLines.nextId");
         int id = memory.readInt(nextIdAddress);
-        int size = map.offset("ChatLine.sender") + map.container("string.size");
+        int size = map.offset("ChatLine.text") + map.container("string.size");
         long line = chatHeap;
         long node = line + size;
         chatHeap = node + 0x20;
