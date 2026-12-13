@@ -518,7 +518,9 @@ try (GameSession session = GameSession.attach(game.pid(), exe)) {
 
 `attach` picks the bundled mapping for the game's version. To use your own mappings, pass their folder:
 `GameSession.attach(pid, exe, Path.of("D:/kraken-mappings"))`. If there's no mapping for the build, or it was made from
-a different binary, `attach` throws `UnsupportedBuildException`.
+a different binary, `attach` throws `UnsupportedBuildException`. Its `supported()` lists the versions that have a
+mapping, and `outdated()` is true when the game is older than the newest of them, so it's the game that needs updating
+through the Jagex Launcher.
 
 On its own, the API doesn't load the native hook, so highlights, menu actions, menu edits and the script events aren't
 available, and other events come from reading the game every 20 ms.

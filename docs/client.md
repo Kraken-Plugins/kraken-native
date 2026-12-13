@@ -14,8 +14,12 @@ Start **Kraken** from the Start menu, or run `Kraken.exe` in the folder you unzi
 ```
 
 Kraken starts `osclient.exe` from the Jagex Launcher's default install folder,
-`C:\Program Files (x86)\Jagex Launcher\Games\Old School RuneScape\Client\`. Don't start the game from the launcher
-first: Kraken starts its own copy, and closing Kraken closes it.
+`C:\Program Files (x86)\Jagex Launcher\Games\Old School RuneScape\Client\`. To play, you don't start the game from the
+launcher: Kraken starts its own copy, and closing Kraken closes it.
+
+Kraken doesn't update the game; the Jagex Launcher does when you start the official client from it. After a game
+update, start the official client from the launcher once and close it before starting Kraken, or Kraken runs the old
+build and says it's out of date (see [Troubleshooting](troubleshooting.md#attaching)).
 
 To log in with a Jagex account, set your session variables before launching. See
 [Logging in with a Jagex account](jagex-accounts.md).
@@ -72,7 +76,8 @@ the file, so add them again after an update.
 5. Kraken injects its native hook into the game. The hook tells Kraken the moment something happens, draws
    overlays and highlights inside the game, and runs menu actions. See [The native hook](#the-native-hook).
 
-If there's no mapping for your game version, the game still runs inside Kraken, but no plugins load. See
+If there's no mapping for your game version, the game still runs inside Kraken, but no plugins load. If the game is
+older than Kraken's mappings, update it through the Jagex Launcher; if it's newer, wait for a Kraken release or see
 [Mapping a new game build](updater.md).
 
 ## The Window

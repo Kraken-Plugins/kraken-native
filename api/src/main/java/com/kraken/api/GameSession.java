@@ -22,9 +22,11 @@ import lombok.Setter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 /**
  * Entry point for the native API. {@link #attach} opens the running {@code osclient.exe} and selects the mapping for
@@ -275,12 +277,14 @@ public final class GameSession implements AutoCloseable {
      * @param build the running binary's build
      * @return the mapping for its version
      * @throws IOException               if the mapping can't be read
-     * @throws UnsupportedBuildException if there is no bundled mapping for the version
+     * @throws UnsupportedBuildException if there is no bundled mapping for the version; it names the bundled versions
+     *                                   and whether the build is older than them
      */
     public static Mapping mappingFor(ClientBuild build) throws IOException {
         Mapping mapping = Mapping.bundled(build.version());
         if (mapping == null) {
-            throw new UnsupportedBuildException(build, "no bundled " + Mapping.RESOURCE_DIR + build.version() + ".json");
+            throw new UnsupportedBuildException(build, "no bundled " + Mapping.RESOURCE_DIR + build.version() + ".json",
+                    Mapping.bundledVersions());
         }
         return mapping;
     }
@@ -291,15 +295,36 @@ public final class GameSession implements AutoCloseable {
      * @param build       the running binary's build
      * @param mappingsDir folder holding {@code <version>.json} mappings
      * @return the mapping for its version
-     * @throws IOException               if the mapping can't be read
-     * @throws UnsupportedBuildException if the folder has no mapping for the version
+     * @throws IOException               if the mapping or the folder can't be read
+     * @throws UnsupportedBuildException if the folder has no mapping for the version; it names the versions the folder
+     *                                   has and whether the build is older than them
      */
     public static Mapping mappingFor(ClientBuild build, Path mappingsDir) throws IOException {
         Path file = mappingsDir.resolve(build.version() + ".json");
         if (!Files.isRegularFile(file)) {
-            throw new UnsupportedBuildException(build, "no " + file.getFileName() + " in " + mappingsDir);
+            throw new UnsupportedBuildException(build, "no " + file.getFileName() + " in " + mappingsDir,
+                    versionsIn(mappingsDir));
         }
         return Mapping.load(file);
+    }
+
+    /**
+     * The versions a folder has mappings for, from the names of its {@code <version>.json} files.
+     *
+     * @param mappingsDir the folder
+     * @return the file names without {@code .json}; empty if the folder doesn't exist
+     * @throws IOException if the folder can't be listed
+     */
+    private static List<String> versionsIn(Path mappingsDir) throws IOException {
+        if (!Files.isDirectory(mappingsDir)) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.list(mappingsDir)) {
+            return files.map(file -> file.getFileName().toString())
+                    .filter(name -> name.endsWith(".json"))
+                    .map(name -> name.substring(0, name.length() - ".json".length()))
+                    .toList();
+        }
     }
 
     /**

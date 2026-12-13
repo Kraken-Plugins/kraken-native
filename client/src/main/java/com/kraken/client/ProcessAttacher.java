@@ -59,7 +59,7 @@ public final class ProcessAttacher {
         ATTACHED,
 
         /**
-         * There's no mapping for the game's build.
+         * There's no mapping for the game's build, or the game is older than the mappings.
          */
         UNSUPPORTED,
 
@@ -300,13 +300,17 @@ public final class ProcessAttacher {
     }
 
     /**
-     * Reports that there's no usable mapping for the game's build.
+     * Reports that there's no usable mapping for the game's build. A game older than the newest mapping is one the
+     * Jagex Launcher hasn't updated yet: the exe on disk is started without the launcher, which is what updates it.
      *
      * @param e why the build is unsupported
      */
     private void unsupported(UnsupportedBuildException e) {
         log.warning(e.getMessage());
-        setState(State.UNSUPPORTED, "No mapping for client " + e.version() + ". Run the updater for it.");
+        setState(State.UNSUPPORTED, e.outdated()
+                ? "Client " + e.version() + " is out of date: the mappings are for " + e.supported().getLast()
+                        + ". Start the official client from the Jagex Launcher once to update it, then restart Kraken."
+                : "No mapping for client " + e.version() + ". Run the updater for it.");
     }
 
     private void poll(GameSession attached) {

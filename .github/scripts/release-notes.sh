@@ -63,13 +63,13 @@ Rather not install? **Kraken-$version-windows-x64.zip** holds the same app: unzi
 
 ## Getting Started
 
-1. Start **Kraken** from the Start menu. Don't start the game from the Jagex Launcher first: Kraken starts its own copy of the game, takes its window in and attaches to it, and closing Kraken closes it.
+1. Start **Kraken** from the Start menu. To play, you don't start the game from the Jagex Launcher: Kraken starts its own copy of the game, takes its window in and attaches to it, and closing Kraken closes it.
 2. To log in with a Jagex account, hand Kraken your session before you start it, as [Logging in with a Jagex account]($docs/jagex-accounts.md) shows.
 3. When the status line on the **Kraken** tab reads **Attached**, open the **Plugins** tab and switch a plugin on. [Tick Counter]($docs/plugins.md#tick-counter) is a good first one.
 
 [Using the client]($docs/client.md) covers the window, launch options and settings, [Plugins]($docs/plugins.md) lists the built-in plugins, and [Troubleshooting]($docs/troubleshooting.md) helps when something doesn't work.
 
-This release reads game versions $games. When the game updates past them, the status line says there's no mapping for it and no plugins load until a Kraken release that supports the new build is out.
+This release reads game versions $games. When the game updates past them, the status line says there's no mapping for it and no plugins load until a Kraken release that supports the new build is out. If it says the game is out of date instead, Kraken found an older build than these: start the official client from the Jagex Launcher once to update it, close it, then start Kraken again.
 
 EOF
 

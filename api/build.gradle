@@ -35,6 +35,21 @@ test {
     useJUnitPlatform()
 }
 
+// mappings/versions.txt names the bundled mappings' versions, one per line, for Mapping.bundledVersions()
+def mappingVersions = tasks.register('mappingVersions') {
+    def mappings = layout.projectDirectory.dir('src/main/resources/mappings')
+    def out = layout.buildDirectory.dir('generated/mapping-versions')
+    inputs.files(fileTree(mappings) { include '*.json' }).withPropertyName('mappings')
+    outputs.dir(out).withPropertyName('versions')
+    doLast {
+        def versions = mappings.asFile.listFiles().findAll { it.name.endsWith('.json') }.collect { it.name - '.json' }
+        def file = out.get().file('mappings/versions.txt').asFile
+        file.parentFile.mkdirs()
+        file.text = versions.sort().collect { it + '\n' }.join('')
+    }
+}
+sourceSets.main.resources.srcDir(mappingVersions)
+
 apply from: rootProject.file('gradle/publishing.gradle')
 
 // Gameval sources: com.kraken.api.gameval is a copy of the classes below from RuneLite's net.runelite.api.gameval,

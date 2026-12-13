@@ -87,7 +87,9 @@ Kraken starts the game from the Jagex Launcher's install folder, takes its windo
 **Kraken** tab's status line reads **Attached**, open the **Plugins** tab and switch a plugin on;
 [Tick Counter](docs/plugins.md#tick-counter) is a good first one.
 
-Don't start the game from the launcher first: Kraken starts its own copy, and closing Kraken closes it.
+To play, you don't start the game from the launcher: Kraken starts its own copy, and closing Kraken closes it. Kraken
+doesn't update the game, though. After a game update, start the official client from the Jagex Launcher once so it
+downloads the new build, then close it.
 
 ### Logging In
 
@@ -150,7 +152,9 @@ This builds the downloadable app, `Kraken.exe` with its own Java, into `client/b
 ## When the Game Updates
 
 Each game build needs a mapping. When Jagex ships a new client, Kraken's status line says there's no mapping for it,
-and no plugins load. Install the Kraken release that supports the new build. From a checkout, you can also make the
+and no plugins load. Install the Kraken release that supports the new build. If it says the game is out of date
+instead, Kraken supports a newer build than the one installed: update the game through the Jagex Launcher (see
+[Troubleshooting](docs/troubleshooting.md#attaching)). From a checkout, you can also make the
 mapping yourself with the updater, giving it the mapping already in `api/src/main/resources/mappings/` as
 `<previous>`, then run Kraken again:
 

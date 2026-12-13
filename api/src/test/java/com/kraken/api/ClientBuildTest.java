@@ -4,9 +4,13 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClientBuildTest {
 
@@ -33,5 +37,20 @@ class ClientBuildTest {
     @Test
     void rejectsAnExeWithoutAVersionResource() {
         assertThrows(IllegalArgumentException.class, () -> ClientBuild.version(new byte[512]));
+    }
+
+    @Test
+    void ordersVersionsByNumber() {
+        List<String> versions = new ArrayList<>(List.of("243.10", "243.2", "242.11"));
+        versions.sort(ClientBuild.VERSION_ORDER);
+        assertEquals(List.of("242.11", "243.2", "243.10"), versions);
+    }
+
+    @Test
+    void acceptsOnlyMajorDotMinor() {
+        assertTrue(ClientBuild.isVersion("243.2"));
+        assertFalse(ClientBuild.isVersion("243"));
+        assertFalse(ClientBuild.isVersion("243.2.1"));
+        assertFalse(ClientBuild.isVersion("243.2-old"));
     }
 }

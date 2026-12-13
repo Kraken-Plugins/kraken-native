@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.regex.Pattern;
 
 /**
  * Identifies an {@code osclient.exe} build. {@link #version()} (e.g. {@code "241.3"}) comes from the exe's Windows
@@ -21,6 +23,15 @@ public record ClientBuild(String version, String sha256) {
     // VS_FIXEDFILEINFO starts with this signature (0xFEEF04BD) and struct version (0x00010000), little-endian;
     // dwFileVersionMS follows 4 bytes later: major in the high word, minor in the low word.
     private static final byte[] FIXED_FILE_INFO = {(byte) 0xBD, 0x04, (byte) 0xEF, (byte) 0xFE, 0x00, 0x00, 0x01, 0x00};
+
+    private static final Pattern VERSION = Pattern.compile("\\d{1,5}\\.\\d{1,5}");
+
+    /**
+     * Orders versions as {@link #version()} writes them by their numbers, oldest first, so {@code "243.2"} comes before
+     * {@code "243.10"}. Only for strings {@link #isVersion} accepts.
+     */
+    static final Comparator<String> VERSION_ORDER =
+            Comparator.comparingInt((String version) -> part(version, 0)).thenComparingInt(version -> part(version, 1));
 
     public static ClientBuild of(Path exe) throws IOException {
         return of(Files.readAllBytes(exe));
@@ -38,6 +49,20 @@ public record ClientBuild(String version, String sha256) {
         }
         int fileVersionMs = ByteBuffer.wrap(exe, at + 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         return (fileVersionMs >>> 16) + "." + (fileVersionMs & 0xffff);
+    }
+
+    /**
+     * Whether a string is a version as {@link #version()} writes it, {@code "<major>.<minor>"}.
+     *
+     * @param text the string, e.g. the name of a mapping file without {@code .json}
+     * @return true for a version such as {@code "243.2"}
+     */
+    static boolean isVersion(String text) {
+        return VERSION.matcher(text).matches();
+    }
+
+    private static int part(String version, int index) {
+        return Integer.parseInt(version.split("\\.")[index]);
     }
 
     private static String sha256(byte[] exe) {

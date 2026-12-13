@@ -221,12 +221,20 @@ The API looks for the file by version. The default source is the classpath resou
 `<dir>/<version>.json` through `GameSession.mappingFor(build, dir)`. `GameSession.attach(pid, exe, mappingsDir)` does the
 same for code that calls the API directly. Only the client reads the property. The API does not.
 
+When there's no file for the version, `UnsupportedBuildException.supported()` lists the versions the source has: for the
+classpath, `Mapping.bundledVersions()` reads `mappings/versions.txt`, which the API's `mappingVersions` task writes from
+the bundled files (never edit it); for a folder, the names of its `<version>.json` files. `outdated()` is true when the
+client's version is older than the newest of them. Kraken starts the `osclient.exe` on disk without the Jagex Launcher,
+which updates it when the official client is started from the launcher, so an outdated client means the file hasn't
+been updated yet, not that a mapping is missing.
+
 Each failure has a fixed outcome in `ProcessAttacher`:
 
 | Situation | Exception | Outcome |
 |---|---|---|
-| no file for the version | `UnsupportedBuildException` ("no bundled mappings/241.4.json") | status `UNSUPPORTED`: "No mapping for client 241.4. Run the updater for it." Not retried |
-| sha256 differs | `UnsupportedBuildException` ("made from a different binary") | the same status and text. The console log gives the reason. Not retried |
+| no file for the version, and a newer version has one | `UnsupportedBuildException` with `outdated()` true ("no bundled mappings/243.1.json (mappings for 243.2); the client is out of date…") | status `UNSUPPORTED`: "Client 243.1 is out of date: the mappings are for 243.2. Start the official client from the Jagex Launcher once to update it, then restart Kraken." Not retried |
+| no file for the version, and none newer | `UnsupportedBuildException` ("no bundled mappings/241.4.json") | status `UNSUPPORTED`: "No mapping for client 241.4. Run the updater for it." Not retried |
+| sha256 differs | `UnsupportedBuildException` ("made from a different binary"), `outdated()` false | status `UNSUPPORTED`: "No mapping for client 243.2. Run the updater for it." The console log gives the reason. Not retried |
 | a required key missing | `Mapping.MissingMappingException` | retried 20 times at 500 ms, then `FAILED`: "Could not attach to osclient.exe" |
 | the mapping file cannot be read | `IOException` | `FAILED`: "Could not read the client's build or mapping" |
 
@@ -253,6 +261,7 @@ not change between tries, so the console log, which holds the `MissingMappingExc
 | `eventHooks(name)`, `hasEventHooks(name)` | `events.NAME` | an empty list, or `false` |
 | `version()`, `sha256()` | the two identity fields | not applicable |
 | `bundled(version)`, `load(path)` | the classpath resource, or a file | `bundled` returns `null` |
+| `bundledVersions()` | the classpath resource `mappings/versions.txt` | an empty list |
 
 `GameReader` adds the helpers readers use. `optionalOffset(key)` and `optionalGlobal(key)` return `-1` when the mapping
 lacks the key. `containerOr(key, fallback)` returns the fallback.

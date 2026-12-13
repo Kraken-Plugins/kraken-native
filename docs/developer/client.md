@@ -224,7 +224,8 @@ stateDiagram-v2
 | `WAITING` | Waiting for the client to start… |
 | `ATTACHING` | Attaching to osclient.exe (pid *n*)… |
 | `ATTACHED` | Attached · client *version* |
-| `UNSUPPORTED` | No mapping for client *version*. Run the updater for it. |
+| `UNSUPPORTED`, the game is older than the newest mapping | Client *version* is out of date: the mappings are for *newest*. Start the official client from the Jagex Launcher once to update it, then restart Kraken. |
+| `UNSUPPORTED`, otherwise | No mapping for client *version*. Run the updater for it. |
 | `FAILED`, mapping or build unreadable | Could not read the client's build or mapping. See the console. |
 | `FAILED`, out of attach tries or injector failed | Could not attach to osclient.exe. See the console. |
 | `FAILED`, the hook couldn't be injected | Could not inject the native hook. See the console. |

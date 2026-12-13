@@ -95,7 +95,9 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
 ## API
 
 - No hard-coded offsets: `mapping.Mapping` serves the JSON. `GameSession.attach` picks `mappings/<version>.json` by the
-  exe's version resource and requires its `sha256` to match. `ClientBuild.version` and the updater's
+  exe's version resource and requires its `sha256` to match. The `mappingVersions` task writes `mappings/versions.txt`
+  (never edit it); a client older than the newest mapping is out of date (`UnsupportedBuildException.outdated`): Kraken
+  runs the exe on disk, which only the Jagex Launcher updates. `ClientBuild.version` and the updater's
   `pe.py: file_version` parse versions the same way; change them together.
 - One RuneLite-shaped layer: concrete classes by domain (`com.kraken.api`, `actor`, `scene`, `collision`, `item`,
   `definition`, `widgets`, `coords`, `events`, `eventbus`, `gameval`). No interfaces or adapters. Use RuneLite's names,

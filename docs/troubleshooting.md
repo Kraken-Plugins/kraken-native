@@ -58,11 +58,27 @@ output.
 
 ## Attaching
 
+### `Client 243.1 is out of date: the mappings are for 243.2.`
+
+The game installed on your computer is older than the builds Kraken has mappings for. Kraken starts `osclient.exe`
+from the Jagex Launcher's folder as it is and doesn't update it. The Jagex Launcher updates it when you start the
+official client from there, so after a game update the file can stay on the old build until you do. This is likely if
+you usually play through RuneLite.
+
+1. Close Kraken.
+2. In the Jagex Launcher, choose **Old School RuneScape** with the official client as the game client, and press
+   **Play**. Let it download the update and start the game, then close the game.
+3. Start Kraken again. **Version** under **Game client** on the Kraken tab shows the new build.
+
+If you pass Kraken the path to another copy of `osclient.exe`, update that copy instead.
+
 ### `No mapping for client 241.4. Run the updater for it.`
 
 The game has updated, and Kraken has no mapping for the new build, or has one made from a different `osclient.exe`.
-The game still runs, but plugins and dev tools have nothing to read. Make a mapping with the updater: see
-[Mapping a new game build](updater.md).
+The game still runs, but plugins and dev tools have nothing to read. Check for a newer Kraken release first, as
+releases follow game updates. If the console says the mapping `was made from a different binary`, your game may
+instead be an older build with the same version number: update it through the Jagex Launcher as above first. To make a
+mapping yourself, use the updater: see [Mapping a new game build](updater.md).
 
 ### `Could not attach to osclient.exe. See the console.`
 

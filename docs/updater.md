@@ -19,7 +19,11 @@ No mapping for client 241.4. Run the updater for it.
 
 The console says why: either there's no `241.4.json` at all, or the file was made from a different `osclient.exe`
 (Jagex sometimes ships a new binary without changing the version number). Kraken checks the binary's SHA-256 against
-the mapping, so it never reads a build with offsets meant for another.
+the mapping, so it never reads a build with offsets meant for another. In the second case your game may be the older
+binary: update it through the Jagex Launcher before mapping it.
+
+If the status line says the client is out of date instead, you don't need the updater: Kraken has a mapping for a newer
+build than the one installed. See [Troubleshooting](troubleshooting.md#attaching).
 
 Check the repository's pull requests first: when Jagex releases a build, the
 [Native mappings](developer/mapping-ci.md) workflow maps it and opens a pull request named

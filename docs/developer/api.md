@@ -110,7 +110,10 @@ A fake needs those four methods. `FakeMemory` implements them over a list of all
    version as `major.minor` from `dwFileVersionMS`, for example `241.3`. It also hashes the file with SHA-256. The
    updater's `pe.py` reads the version the same way, and the two must change together.
 2. `mappingFor(build)` loads `mappings/<version>.json` from the classpath (`Mapping.bundled`), or from a folder if
-   a caller passes one (`mappingFor(build, dir)`).
+   a caller passes one (`mappingFor(build, dir)`). If there's no file for the version it throws
+   `UnsupportedBuildException`, whose
+   `supported()` lists the versions that have a mapping there and whose `outdated()` says the client is older than the
+   newest of them.
 3. The mapping's `sha256` must match the build's (case-insensitively). A mapping made from another binary throws
    `UnsupportedBuildException` with a hint to re-run the updater.
 

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -56,6 +57,12 @@ public final class Mapping {
     /** Classpath folder holding one {@code <version>.json} per supported client version. */
     public static final String RESOURCE_DIR = "mappings/";
 
+    /**
+     * Classpath resource naming the versions of the bundled mappings, one per line. The API's build writes it from the
+     * files in {@link #RESOURCE_DIR}.
+     */
+    public static final String VERSIONS_RESOURCE = RESOURCE_DIR + "versions.txt";
+
     public static Mapping load(Path file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file)) {
             return parse(reader);
@@ -70,6 +77,24 @@ public final class Mapping {
         }
         try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
             return parse(reader);
+        }
+    }
+
+    /**
+     * The versions there is a bundled mapping for, from the classpath resource {@link #VERSIONS_RESOURCE} that the
+     * API's build writes next to the mappings.
+     *
+     * @return the versions, e.g. {@code ["243.2"]}, in the order the resource lists them; empty if it isn't on the
+     *         classpath
+     * @throws IOException if the resource can't be read
+     */
+    public static List<String> bundledVersions() throws IOException {
+        InputStream in = Mapping.class.getClassLoader().getResourceAsStream(VERSIONS_RESOURCE);
+        if (in == null) {
+            return List.of();
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            return reader.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
         }
     }
 

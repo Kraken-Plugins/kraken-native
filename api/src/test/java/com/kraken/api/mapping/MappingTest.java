@@ -10,6 +10,7 @@ import static com.kraken.api.TestSupport.SEED_VERSION;
 import static com.kraken.api.TestSupport.seedMapping;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,17 @@ class MappingTest {
         Mapping map = seedMapping();
         assertEquals(SEED_VERSION, map.version());
         assertEquals(SEED_SHA256, map.sha256());
+    }
+
+    @Test
+    void listsEveryBundledMappingUnderItsVersion() throws IOException {
+        List<String> versions = Mapping.bundledVersions();
+        assertFalse(versions.isEmpty(), "the build writes " + Mapping.VERSIONS_RESOURCE);
+        for (String version : versions) {
+            Mapping map = Mapping.bundled(version);
+            assertNotNull(map, version);
+            assertEquals(version, map.version(), "the version inside " + version + ".json");
+        }
     }
 
     @Test
