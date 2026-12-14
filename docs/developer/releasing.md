@@ -20,7 +20,8 @@ and on demand (**Actions** > **Build** > **Run workflow**). It has three jobs:
 3. **Publish the release** runs only for `master`, and only once the build has passed, so a release always carries
    files that passed the tests. On Linux, it downloads the files, writes `SHA256SUMS.txt`, writes the release notes
    (also shown on the run's summary page) and publishes the GitHub release, which tags the built commit
-   `v<version>`. Then it publishes the jars to the [Maven repository](#the-maven-repository).
+   `v<version>`. Then it [publishes the mappings](#publishing-the-mappings) for installed clients, and the jars to the
+   [Maven repository](#the-maven-repository).
 
 ## What a Release Holds
 
@@ -67,6 +68,68 @@ Each comes with its POM, Gradle module metadata and a sources jar.
   release: `0.1.+` stops resolving once the newest is 0.2.0, so plugins should name an exact version.
 * `./gradlew publishToMavenLocal` puts the same artifacts in `~/.m2` as `<version.txt>-SNAPSHOT`, for building a plugin
   against a checkout.
+
+## Publishing the Mappings
+
+**Publish the release** also signs every bundled mapping and commits it to the `published-mappings` branch, where an
+installed Kraken downloads the mapping for a game build it doesn't bundle
+([mapping-format.md](mapping-format.md#published-mappings)). So merging a mapping pull request reaches every installed
+Kraken from the release that added the download, without a new install, as long as the build needs no code change.
+
+[`.github/scripts/publish-mappings.sh`](../../.github/scripts/publish-mappings.sh) runs after the GitHub release, so
+the release is out even if publishing fails, and before the Maven upload, so an unreachable homelab doesn't stop it:
+
+1. It publishes only from the newest commit of `master` (`BRANCH` overrides it). Re-running an older release's job
+   prints a notice and publishes nothing, so it never puts back a mapping a newer commit corrected.
+2. Without the `MAPPINGS_SIGNING_KEY` secret it fails with `::error::`. Add the secret and re-run the job.
+3. It writes the key to a temporary file only it can read, removed on exit, and refuses a key whose public half isn't
+   in `RemoteMappings.PUBLIC_KEYS` (it reads them from the Java source), so a wrong secret fails here instead of in
+   every client.
+4. It checks out `published-mappings` in a worktree, or starts it as an orphan branch with a README if it doesn't
+   exist yet. Every git command that touches the worktree runs with `core.autocrlf=false`, since the signatures cover
+   exact bytes.
+5. For each `api/src/main/resources/mappings/*.json` it reads `format` and `sha256` with `jq` (a file without `format`
+   is skipped with a warning) and copies the file to `v<format>/<sha256>.json` when that is missing or different. Each
+   copied file is signed with `openssl pkeyutl -sign -rawin`, and the new signature is verified before anything is
+   committed. An unchanged file is signed again only if its signature doesn't verify with the current key.
+6. It commits as `github-actions[bot]` with `chore(mappings): publish <version> (<first 12 of sha256>)` and pushes the
+   commit from the main checkout with the job's `GITHUB_TOKEN`, which starts no workflow run. Nothing changed means no
+   commit.
+
+A failure here fails the job, but the Maven upload after it still runs as long as the GitHub release was published:
+those steps check the `Publish` step's outcome rather than the job's.
+
+Files are never deleted, so a build stays published after a newer one replaces it in `master`. Pull request builds
+never publish, since the job runs only for `master`.
+
+`publish-mappings.sh --dry-run` prints what it would copy, sign and push, pushes nothing, and signs only if
+`MAPPINGS_SIGNING_KEY` is set. Run it in a scratch clone: it adds a worktree to the repository it runs in, and removes it
+on exit.
+
+### The Mapping Signing Key
+
+The key is an Ed25519 key pair, in the same formats as the Kraken Gradle plugin's repository keys, kept apart from
+them. Make it outside the repository:
+
+```bash
+openssl genpkey -algorithm ed25519 -out mappings-signing.pem
+openssl pkey -in mappings-signing.pem -pubout -outform DER | base64 -w0   # the public key line for the client
+gh secret set MAPPINGS_SIGNING_KEY --repo Kraken-Plugins/kraken-native < mappings-signing.pem
+```
+
+The public key line goes in `RemoteMappings.PUBLIC_KEYS`. It's public, and safe to commit. The private key is only the
+repository secret and wherever its owner keeps secrets.
+
+To rotate it:
+
+1. Add the new public key to `PUBLIC_KEYS` beside the old one, and release.
+2. Switch the `MAPPINGS_SIGNING_KEY` secret to the new private key. The next release signs every bundled mapping again
+   with it.
+3. Drop the old key from `PUBLIC_KEYS` only when no build still needed is signed with it alone: files that left
+   `master` keep their old signatures.
+
+A client verifies against every key in its list, so releases from step 1 on accept both. Releases before step 1 accept
+only the old key, so they stop getting newly published mappings once the secret changes.
 
 ## Versions
 

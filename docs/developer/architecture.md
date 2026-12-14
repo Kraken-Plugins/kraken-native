@@ -277,8 +277,15 @@ flowchart TB
     G -- "2" --> I["read the left-out keys,<br/>fix recipes (reverse-engineering.md)"]
     I --> C
     H --> J["probe against the running game"]
-    J --> K["rebuild the client: the mapping is bundled"]
+    J --> K["merge to master: the release bundles it"]
+    K --> L["publish-mappings.sh signs it into published-mappings"]
+    L --> M["installed clients download it, no update needed"]
 ```
+
+The [Native mappings](mapping-ci.md) workflow runs these steps on its own for each new production build and opens the
+pull request. Merging it releases Kraken with the mapping bundled, and publishes the mapping so that installed clients
+download it ([Published mappings](mapping-format.md#published-mappings)). A build whose code changed shape still needs
+a release with the code change.
 
 User steps are in [Mapping a new game build](../updater.md); what happens inside is in [Updater](updater.md), and how
 to fix a value it got wrong in [Reverse engineering](reverse-engineering.md).

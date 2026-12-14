@@ -138,6 +138,12 @@ Before merging, run the probe against a logged-in client
 (`native-updater probe --mapping ../api/src/main/resources/mappings/<version>.json`), and look into anything the report
 flags.
 
+Merging it releases Kraken, and that release's run publishes the mapping to the `published-mappings` branch
+([releasing.md](releasing.md#publishing-the-mappings)). Every installed Kraken from the release that added downloads on
+picks it up from there, without updating Kraken: on its next launch, or within 10 minutes if the game is already running
+inside it with no mapping. This is the review gate for the published store, so review a mapping pull request as if it
+shipped to every player at once. A build that also needs code changes still needs players to update Kraken.
+
 ## Setting It Up
 
 1. Add the `NATIVE_MAPPINGS_TOKEN` repository secret: a fine-grained token for `Kraken-Plugins/kraken-native` with

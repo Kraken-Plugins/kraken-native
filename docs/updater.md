@@ -14,20 +14,28 @@ If Kraken has no mapping for your client, the game still starts inside Kraken, b
 says **No plugins loaded**, and the Kraken tab's status line turns red:
 
 ```
-No mapping for client 241.4. Run the updater for it.
+No mapping for client 243.3 yet. Kraken checks every 10 minutes and attaches when one is published.
 ```
 
-The console says why: either there's no `241.4.json` at all, or the file was made from a different `osclient.exe`
-(Jagex sometimes ships a new binary without changing the version number). Kraken checks the binary's SHA-256 against
-the mapping, so it never reads a build with offsets meant for another. In the second case your game may be the older
-binary: update it through the Jagex Launcher before mapping it.
+Players on an installed Kraken usually don't need the updater for this. When Jagex releases a build, the
+[Native mappings](developer/mapping-ci.md) workflow maps it and opens a pull request named
+`chore(mappings): map native client <version>`, usually within an hour. Once it's merged, the mapping is published, and
+an installed Kraken downloads it by itself and attaches, without updating Kraken or restarting the game. A build that
+also needs code changes still needs a new Kraken release.
+
+The console says why there's no mapping: either there's no `243.3.json` bundled or published yet, or the bundled one
+was made from a different `osclient.exe` (Jagex sometimes ships a new binary without changing the version number).
+Kraken checks the binary's SHA-256 against the mapping, so it never reads a build with offsets meant for another. In
+the second case your game may be the older binary: update it through the Jagex Launcher.
 
 If the status line says the client is out of date instead, you don't need the updater: Kraken has a mapping for a newer
 build than the one installed. See [Troubleshooting](troubleshooting.md#attaching).
 
-Check the repository's pull requests first: when Jagex releases a build, the
-[Native mappings](developer/mapping-ci.md) workflow maps it and opens a pull request named
-`chore(mappings): map native client <version>`, usually within an hour.
+You need the updater to map a build nobody has mapped yet, to try a recipe change, or to use a mapping before it's
+merged, through `kraken.mappings` (see [Using the New Mapping](#using-the-new-mapping)). With `kraken.mappings` set,
+Kraken reads only that folder and never downloads, and the status line says
+`No mapping for client 243.3. Run the updater for it.` when the folder has none. Check the repository's pull requests
+before mapping a build yourself.
 
 ## What You Need
 

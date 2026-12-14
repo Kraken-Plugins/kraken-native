@@ -69,7 +69,7 @@ Rather not install? **Kraken-$version-windows-x64.zip** holds the same app: unzi
 
 [Using the client]($docs/client.md) covers the window, launch options and settings, [Plugins]($docs/plugins.md) lists the built-in plugins, and [Troubleshooting]($docs/troubleshooting.md) helps when something doesn't work.
 
-This release reads game versions $games. When the game updates past them, the status line says there's no mapping for it and no plugins load until a Kraken release that supports the new build is out. If it says the game is out of date instead, Kraken found an older build than these: start the official client from the Jagex Launcher once to update it, close it, then start Kraken again.
+This release reads game versions $games. When the game updates past them, Kraken downloads the mapping for a new build once it's published, usually within hours, and attaches by itself; until then the status line says there's no mapping for it yet and no plugins load. A game update that needs changes to Kraken itself still needs a new release. If it says the game is out of date instead, Kraken found an older build than these: start the official client from the Jagex Launcher once to update it, close it, then start Kraken again.
 
 EOF
 

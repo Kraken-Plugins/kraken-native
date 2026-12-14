@@ -10,6 +10,7 @@ import com.kraken.api.UnsupportedBuildException;
 import com.kraken.api.eventbus.EventBus;
 import com.kraken.api.mapping.Mapping;
 import com.kraken.client.callback.NativeEventServer;
+import com.kraken.client.mapping.RemoteMappings;
 import lombok.Getter;
 import lombok.extern.java.Log;
 
@@ -17,15 +18,19 @@ import javax.swing.*;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /**
- * Attaches a {@link GameSession} to the running osclient.exe. {@link #start} reads the exe's build and its mapping,
- * then attaches in the background (retrying while the client boots), posting the game events on the client's
- * {@link EventBus}. Once attached it creates the session injector, a child of the client's injector with the
+ * Attaches a {@link GameSession} to the running osclient.exe. {@link #start} reads the exe's build and finds its
+ * mapping: the {@code -Dkraken.mappings} folder's when that is set, else the bundled one if it was made from this exe,
+ * else the published one ({@link RemoteMappings}). With none, it checks for a published one every {@link #RECHECK}
+ * while the game runs. Then it attaches in the background (retrying while the client boots), posting the game events
+ * on the client's {@link EventBus}. Once attached it creates the session injector, a child of the client's injector with the
  * {@link SessionModule} bindings (the {@link GameSession}, its {@code Client} and {@code Mapping}), and injects the
  * native hook ({@link NativeEventServer#connect}). The client works through the hook, so an attach whose hook fails
  * is a failed attach. Then it hands the session injector to the attach listeners, which load the plugins under it,
@@ -59,7 +64,9 @@ public final class ProcessAttacher {
         ATTACHED,
 
         /**
-         * There's no mapping for the game's build, or the game is older than the mappings.
+         * There's no mapping for the game's build, or the game is older than the mappings. Without
+         * {@code -Dkraken.mappings}, and with a game that isn't older, this goes back to {@link #ATTACHING} once a
+         * mapping for the build is published.
          */
         UNSUPPORTED,
 
@@ -74,12 +81,25 @@ public final class ProcessAttacher {
      */
     public static final String BUNDLED_MAPPINGS = "bundled";
 
+    /**
+     * {@link #getMappingSource()} for a mapping downloaded from the published store, or its cached copy.
+     */
+    public static final String DOWNLOADED_MAPPINGS = "downloaded";
+
+    /**
+     * How often the store is checked again for a published mapping while there's none for the game's build.
+     */
+    static final Duration RECHECK = Duration.ofMinutes(10);
+
     private static final int ATTEMPTS = 20;
     private static final long RETRY_MS = 500;
+    private static final int BUILD_CHARS = 12;
 
     private final File exe;
     private final EventBus eventBus;
     private final Injector injector;
+    private final RemoteMappings remote;
+    private final Duration recheck;
     private final List<Runnable> stateListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<Injector>> attachListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<GameSession>> pollListeners = new CopyOnWriteArrayList<>();
@@ -111,11 +131,18 @@ public final class ProcessAttacher {
     private volatile ClientBuild build;
 
     /**
-     * Where the mapping came from: {@link #BUNDLED_MAPPINGS}, or the folder {@code -Dkraken.mappings} names. Null until
-     * the mapping has been loaded.
+     * Where the mapping came from: {@link #BUNDLED_MAPPINGS}, {@link #DOWNLOADED_MAPPINGS}, or the folder
+     * {@code -Dkraken.mappings} names. Null until the mapping has been found.
      */
     @Getter
     private volatile String mappingSource;
+
+    /**
+     * The file the mapping was read from: the cached copy of a downloaded mapping, or {@code <version>.json} in the
+     * {@code -Dkraken.mappings} folder. Null for a bundled mapping, and until the mapping has been found.
+     */
+    @Getter
+    private volatile Path mappingFile;
 
     /**
      * Creates the attacher.
@@ -123,12 +150,28 @@ public final class ProcessAttacher {
      * @param exe      the game binary, whose build picks the mapping
      * @param eventBus the client's bus, where the game events and state changes are posted
      * @param injector the client's injector, parent of the session injector
+     * @param remote   the published mappings, for a build no bundled mapping covers
      */
     @Inject
-    ProcessAttacher(@Named("exe") File exe, EventBus eventBus, Injector injector) {
+    ProcessAttacher(@Named("exe") File exe, EventBus eventBus, Injector injector, RemoteMappings remote) {
+        this(exe, eventBus, injector, remote, RECHECK);
+    }
+
+    /**
+     * Creates the attacher with another interval between checks for a published mapping.
+     *
+     * @param exe      the game binary, whose build picks the mapping
+     * @param eventBus the client's bus, where the game events and state changes are posted
+     * @param injector the client's injector, parent of the session injector
+     * @param remote   the published mappings, for a build no bundled mapping covers
+     * @param recheck  how long to wait between checks while there's no mapping
+     */
+    ProcessAttacher(File exe, EventBus eventBus, Injector injector, RemoteMappings remote, Duration recheck) {
         this.exe = exe;
         this.eventBus = eventBus;
         this.injector = injector;
+        this.remote = remote;
+        this.recheck = recheck;
     }
 
     /**
@@ -210,26 +253,25 @@ public final class ProcessAttacher {
      * @param pid the game's process id
      */
     private void attach(long pid) {
-        // The API's bundled mappings, unless -Dkraken.mappings=<dir> points at another folder of <version>.json files
-        String override = System.getProperty("kraken.mappings");
-        String source = override != null ? override : BUNDLED_MAPPINGS;
-        setState(State.ATTACHING, "Attaching to osclient.exe (pid " + pid + ")…");
+        setState(State.ATTACHING, attachingDetail(pid));
         ClientBuild build;
-        Mapping mapping;
         try {
             // The exe and its mapping don't change while the game runs, so they're read once rather than on every try
             build = ClientBuild.of(exe.toPath());
-            this.build = build;
-            mapping = override != null ? GameSession.mappingFor(build, Path.of(override)) : GameSession.mappingFor(build);
-        } catch (UnsupportedBuildException e) {
-            unsupported(e);
-            return;
         } catch (IOException | RuntimeException e) {
-            log.log(Level.WARNING, "Could not read the build of " + exe + " or its mapping", e);
+            log.log(Level.WARNING, "Could not read the build of " + exe, e);
             setState(State.FAILED, "Could not read the client's build or mapping. See the console.");
             return;
         }
+        this.build = build;
+        Resolved resolved = mappingFor(pid, build, System.getProperty("kraken.mappings"));
+        if (resolved == null) {
+            return;
+        }
+        Mapping mapping = resolved.mapping();
+        String source = resolved.source();
         mappingSource = source;
+        mappingFile = resolved.file();
 
         GameSession attached = open(pid, build, mapping);
         if (attached == null) {
@@ -268,6 +310,107 @@ public final class ProcessAttacher {
     }
 
     /**
+     * The mapping to attach with, from {@link #resolve}. When there's none, sets {@link State#UNSUPPORTED}, and unless
+     * {@code -Dkraken.mappings} is set or the game is older than the bundled mappings, waits for one to be published
+     * ({@link #awaitPublished}).
+     *
+     * @param pid      the game's process id
+     * @param build    the game binary's build
+     * @param override the {@code -Dkraken.mappings} folder, or null
+     * @return the mapping and where it came from, or null if there is none to attach with (the state says why)
+     */
+    Resolved mappingFor(long pid, ClientBuild build, String override) {
+        try {
+            return resolve(build, override);
+        } catch (UnsupportedBuildException e) {
+            boolean waits = override == null && !e.outdated();
+            unsupported(e, waits);
+            return waits ? awaitPublished(pid, build) : null;
+        } catch (IOException | RuntimeException e) {
+            log.log(Level.WARNING, "Could not read the mapping for client " + build.version(), e);
+            setState(State.FAILED, "Could not read the client's build or mapping. See the console.");
+            return null;
+        }
+    }
+
+    /**
+     * Finds the mapping for a build, in order: with {@code -Dkraken.mappings} set, only that folder's
+     * {@code <version>.json}; else the bundled mapping, if it was made from this exe; else the published one. Only
+     * that last step uses the network.
+     *
+     * @param build    the game binary's build
+     * @param override the {@code -Dkraken.mappings} folder, or null
+     * @return the mapping and where it came from
+     * @throws IOException               if a mapping file can't be read
+     * @throws UnsupportedBuildException if there is none; it names the versions there are mappings for, and whether
+     *                                   the build is older than them
+     */
+    Resolved resolve(ClientBuild build, String override) throws IOException {
+        if (override != null) {
+            Path folder = Path.of(override);
+            return new Resolved(GameSession.mappingFor(build, folder), override,
+                    folder.resolve(build.version() + ".json"));
+        }
+        Mapping bundled = Mapping.bundled(build.version());
+        if (bundled != null && bundled.sha256().equalsIgnoreCase(build.sha256())) {
+            return new Resolved(bundled, BUNDLED_MAPPINGS, null);
+        }
+        Optional<Mapping> published = remote.find(build);
+        if (published.isPresent()) {
+            return downloaded(build, published.get());
+        }
+        String reason = bundled == null
+                ? "no bundled " + Mapping.RESOURCE_DIR + build.version() + ".json"
+                : "the bundled " + build.version() + ".json was made from a different binary (sha256 "
+                        + bundled.sha256().substring(0, Math.min(16, bundled.sha256().length())) + ")";
+        throw new UnsupportedBuildException(build, reason + ", and none is published for this one",
+                Mapping.bundledVersions());
+    }
+
+    /**
+     * Checks for a published mapping every {@link #recheck} while the game runs, and returns the first one found,
+     * setting {@link State#ATTACHING} again.
+     *
+     * @param pid   the game's process id
+     * @param build the game binary's build
+     * @return the published mapping, or null once the game has exited or the thread is interrupted
+     */
+    Resolved awaitPublished(long pid, ClientBuild build) {
+        while (true) {
+            try {
+                Thread.sleep(recheck.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            if (!ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
+                return null;
+            }
+            Optional<Mapping> published;
+            try {
+                published = remote.find(build);
+            } catch (RuntimeException e) {
+                log.log(Level.WARNING, "Could not check for a published mapping for client " + build.version(), e);
+                continue;
+            }
+            if (published.isPresent()) {
+                setState(State.ATTACHING, attachingDetail(pid));
+                return downloaded(build, published.get());
+            }
+        }
+    }
+
+    private Resolved downloaded(ClientBuild build, Mapping mapping) {
+        log.info("Using the published mapping for client " + build.version() + " (build "
+                + build.sha256().substring(0, Math.min(BUILD_CHARS, build.sha256().length())) + ")");
+        return new Resolved(mapping, DOWNLOADED_MAPPINGS, remote.cacheFile(build));
+    }
+
+    private static String attachingDetail(long pid) {
+        return "Attaching to osclient.exe (pid " + pid + ")…";
+    }
+
+    /**
      * Opens the game process, retrying while the client boots (its module may not be loaded yet).
      *
      * @param pid     the game's process id
@@ -281,8 +424,9 @@ public final class ProcessAttacher {
             try {
                 return GameSession.attach(pid, build, mapping, eventBus);
             } catch (UnsupportedBuildException e) {
-                // Retrying won't help: the mapping was made from another binary
-                unsupported(e);
+                // Retrying won't help: the mapping was made from another binary. Only a -Dkraken.mappings mapping gets
+                // here unchecked
+                unsupported(e, false);
                 return null;
             } catch (RuntimeException e) {
                 last = e;
@@ -303,14 +447,22 @@ public final class ProcessAttacher {
      * Reports that there's no usable mapping for the game's build. A game older than the newest mapping is one the
      * Jagex Launcher hasn't updated yet: the exe on disk is started without the launcher, which is what updates it.
      *
-     * @param e why the build is unsupported
+     * @param e       why the build is unsupported
+     * @param waiting whether the store will be checked again for a published mapping
      */
-    private void unsupported(UnsupportedBuildException e) {
+    private void unsupported(UnsupportedBuildException e, boolean waiting) {
         log.warning(e.getMessage());
-        setState(State.UNSUPPORTED, e.outdated()
-                ? "Client " + e.version() + " is out of date: the mappings are for " + e.supported().getLast()
-                        + ". Start the official client from the Jagex Launcher once to update it, then restart Kraken."
-                : "No mapping for client " + e.version() + ". Run the updater for it.");
+        String detail;
+        if (e.outdated()) {
+            detail = "Client " + e.version() + " is out of date: the mappings are for " + e.supported().getLast()
+                    + ". Start the official client from the Jagex Launcher once to update it, then restart Kraken.";
+        } else if (waiting) {
+            detail = "No mapping for client " + e.version() + " yet. Kraken checks every " + RECHECK.toMinutes()
+                    + " minutes and attaches when one is published.";
+        } else {
+            detail = "No mapping for client " + e.version() + ". Run the updater for it.";
+        }
+        setState(State.UNSUPPORTED, detail);
     }
 
     private void poll(GameSession attached) {
@@ -331,5 +483,15 @@ public final class ProcessAttacher {
         this.state = state;
         this.detail = detail;
         SwingUtilities.invokeLater(() -> stateListeners.forEach(Runnable::run));
+    }
+
+    /**
+     * A mapping found for the game's build.
+     *
+     * @param mapping the mapping
+     * @param source  where it came from, as {@link #getMappingSource()} gives it
+     * @param file    the file it was read from, as {@link #getMappingFile()} gives it
+     */
+    record Resolved(Mapping mapping, String source, Path file) {
     }
 }

@@ -36,6 +36,9 @@ release: the first of a line is `version.txt`'s version, then each is the next p
 tag (`.github/scripts/release-version.sh`, `docs/developer/releasing.md`). It also uploads both jars, staged by
 `gradle/publishing.gradle` in `build/maven-repo`, to https://repo.kraken-plugins.com (SeaweedFS; secrets
 `SEAWEED_*`), which sideloaded plugins compile against; the client's `api` dependencies (the API, Guice) reach them.
+Before that, `.github/scripts/publish-mappings.sh` signs each bundled mapping (Ed25519, secret `MAPPINGS_SIGNING_KEY`,
+whose public half must be in `RemoteMappings.PUBLIC_KEYS`) and commits it to the `published-mappings` branch as
+`v<format>/<sha256>.json` + `.sig`, never deleting a file; `--dry-run` prints what it would do.
 The packaged runtime has only the JDK modules jdeps finds plus `extraModules` in `client/packaging.gradle`: add one
 there when a dependency needs a module only by reflection.
 
@@ -98,7 +101,10 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   exe's version resource and requires its `sha256` to match. The `mappingVersions` task writes `mappings/versions.txt`
   (never edit it); a client older than the newest mapping is out of date (`UnsupportedBuildException.outdated`): Kraken
   runs the exe on disk, which only the Jagex Launcher updates. `ClientBuild.version` and the updater's
-  `pe.py: file_version` parse versions the same way; change them together.
+  `pe.py: file_version` parse versions the same way; change them together. Likewise `Mapping.FORMAT` and
+  `emit.py: MAPPING_FORMAT`, the mapping's `format` field: bump both when a mapping from the new updater could mislead
+  or break an older client (a key renamed, removed or newly required, a value's meaning or unit, the `events` shape),
+  never for a key nothing requires (`docs/developer/mapping-format.md`).
 - One RuneLite-shaped layer: concrete classes by domain (`com.kraken.api`, `actor`, `scene`, `collision`, `item`,
   `definition`, `widgets`, `coords`, `events`, `eventbus`, `gameval`). No interfaces or adapters. Use RuneLite's names,
   types and meanings; leave out methods the API can't back (no stubs); put Lua-only reads on the matching class. Lombok
@@ -158,6 +164,12 @@ consensus verdicts (`consensus.py`, `carry.py`) → invariants (`verify.py`) →
   injected or connected, or that reports a feature missing, fails the attach (`State.FAILED`): no plugins load. The
   DLL reconnects on its own after a dropped socket and is handed everything again. Pre-game components (frame, dev tools, overlay renderer)
   don't inject session objects; they use `ProcessAttacher`'s state and listeners.
+- Mapping order (`ProcessAttacher.resolve`): with `-Dkraken.mappings` only that folder, never the network; else the
+  bundled mapping if its `sha256` matches the exe; else `mapping.RemoteMappings.find`, the published one for the exe's
+  SHA-256 (signature checked against `PUBLIC_KEYS` before parsing, then `sha256`, `version`, `format`), cached in
+  `~/.kraken-native/mappings`, fetched first so corrections land. With none, `UNSUPPORTED` rechecks every 10 minutes on
+  the attach thread while the game runs, then attaches (`UNSUPPORTED` → `ATTACHING`). No switch turns downloads or the
+  checks off.
 - Logging: `java.util.logging` via Lombok `@Log(topic = "kraken")`, shown in the in-app console. `lombok.config` copies
   `@Named` onto generated constructors.
 - Plugins (`plugins.Plugin`, `@PluginDescriptor`, `@PluginDependency`): `PluginManager` finds top-level descriptors

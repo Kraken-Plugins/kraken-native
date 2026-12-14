@@ -52,7 +52,7 @@ Options Kraken doesn't recognise are reported in the console.
 | Property | What it does |
 |---|---|
 | `kraken.settings=<file>` | Keeps settings in this file instead of `~/.kraken-native/settings.properties`. Handy for a separate test profile |
-| `kraken.mappings=<dir>` | Reads game mappings from this folder instead of the bundled ones. See [Mapping a new game build](updater.md) |
+| `kraken.mappings=<dir>` | Reads game mappings from this folder only, instead of the bundled and published ones, and never downloads one. See [Mapping a new game build](updater.md) |
 | `kraken.hook.dll=<path>` | Injects this `kraken_hook.dll` instead of the one built into the client |
 | `kraken.hook.projectileStep=true` | Has the native hook report every projectile's movement each frame. Off by default, as it's about 50 messages a second per projectile |
 
@@ -71,14 +71,19 @@ the file, so add them again after an update.
 1. Kraken opens with a splash screen, **Launching Old School RuneScape…**, and starts the game.
 2. When the game's window appears, Kraken takes it into its own window.
 3. Kraken attaches to the game. It reads the game's version and looks for a matching mapping, the file that tells it
-   where everything is in the game's memory. The status line on the Kraken tab shows how this goes.
+   where everything is in the game's memory. It uses the mapping that comes with Kraken when that one was made from
+   your game. When none was, as after a game update, it downloads the mapping published for your game's exact build,
+   checks that it is signed by the project and made from your game, and keeps a copy for next time. The status line
+   on the Kraken tab shows how this goes.
 4. Once attached, the plugins load and the ones you've switched on start.
 5. Kraken injects its native hook into the game. The hook tells Kraken the moment something happens, draws
    overlays and highlights inside the game, and runs menu actions. See [The native hook](#the-native-hook).
 
-If there's no mapping for your game version, the game still runs inside Kraken, but no plugins load. If the game is
-older than Kraken's mappings, update it through the Jagex Launcher; if it's newer, wait for a Kraken release or see
-[Mapping a new game build](updater.md).
+If no mapping is published for your game yet, the game still runs inside Kraken, but no plugins load. Kraken checks
+again every 10 minutes while the game runs, and attaches as soon as one is published, without restarting either. A new
+game build is usually mapped within hours of its release. If the game is older than Kraken's mappings, update it
+through the Jagex Launcher instead. A game update that needs changes to Kraken itself, not only a new mapping, still
+needs a new Kraken release. See [Troubleshooting](troubleshooting.md#attaching).
 
 ## The Window
 
@@ -146,7 +151,7 @@ some rows say more when you hover over them.
 
 | Row | What it shows |
 |---|---|
-| **Mapping** | `Bundled` for the mapping that comes with Kraken, or `Custom` for one from `kraken.mappings`. Hover for the folder |
+| **Mapping** | `Bundled` for the mapping that comes with Kraken, `Downloaded` for one published after it (hover for where its copy is kept), or `Custom` for one from `kraken.mappings` (hover for the folder) |
 | **Native hook** | `Connected`, or `Reconnecting…` after the game dropped it. See [The native hook](#the-native-hook) |
 | **Hooks** | How many of the hooks Kraken asked for the native hook installed. Hover for its protocol version |
 
@@ -324,6 +329,7 @@ are dropped meanwhile, and highlights, menu rules, visibility rules and drawings
 |---|---|
 | `~/.kraken-native/settings.properties` | Every setting: Kraken's, each plugin's, which plugins are on, where overlays are, the window's last size and place. Change it with `kraken.settings` |
 | `~/.kraken-native/settings.properties.lock` | An empty file every Kraken locks while it reads or writes the settings, so several running at once don't overwrite each other's changes |
+| `~/.kraken-native/mappings` | Copies of the mappings Kraken downloaded, with their signatures, in `v<format>/<sha256>.json`. Kraken checks a copy again before using it, and only uses one when the download fails. Safe to delete |
 | `~/.kraken-native/sideloaded-plugins` | Created empty when Kraken first attaches. Kraken loads the plugins in the jars you put there; see [Sideloading a jar](writing-plugins.md#sideloading-a-jar) |
 | Windows registry, `HKEY_CURRENT_USER\Software\JavaSoft\Prefs\com\kraken\client\ui\devtools` | Which dev tools are on, their options and window positions |
 | `%TEMP%\kraken_hook*.dll` | A copy of the native hook, extracted on every launch. The game holds it open, so the copy can't always be deleted when Kraken exits; old ones are safe to delete |

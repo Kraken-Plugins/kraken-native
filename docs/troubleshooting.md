@@ -72,13 +72,42 @@ you usually play through RuneLite.
 
 If you pass Kraken the path to another copy of `osclient.exe`, update that copy instead.
 
+### `No mapping for client 243.3 yet. Kraken checks every 10 minutes and attaches when one is published.`
+
+The game has updated, and neither Kraken nor the published mappings have one for the new build yet. The game still
+runs, but plugins and dev tools have nothing to read until a mapping turns up. A new build is usually mapped and
+published within hours. Leave Kraken running: it checks again every 10 minutes and attaches as soon as one is
+published, even if you've logged in meanwhile, and the next launch downloads it right away.
+
+If it stays like this long after a game update:
+
+* **Kraken can't download anything.** The console says `Could not download the published mapping for client 243.3
+  (build …)` with the reason, such as a timeout or a refused connection. Kraken downloads mappings from
+  `raw.githubusercontent.com`; check that a firewall, filter or VPN lets it through. Behind a proxy, give Kraken the
+  Java option `-Djava.net.useSystemProxies=true` to use the Windows proxy settings, or `-Dhttps.proxyHost=<host>`
+  and `-Dhttps.proxyPort=<port>` ([System Properties](client.md#system-properties) shows where options go). Offline,
+  Kraken uses a mapping it downloaded before, but can't get a new one.
+* **A downloaded mapping was refused.** The console says `Ignoring the published mapping for client 243.3 (build …)`,
+  or `Ignoring the cached mapping …` for the copy Kraken keeps, with the reason. Kraken uses a mapping only if it is
+  signed by the project, made from your exact `osclient.exe`, for its version, and in the mapping format this Kraken
+  reads; nothing turns the checks off. Just after a mapping is corrected, the download can pair the new file with the
+  old signature for a few minutes; Kraken refuses that pair and gets it right on a later check. If it keeps happening,
+  the file was damaged or changed on the way: report it as an issue. A refused copy in `~/.kraken-native/mappings` is
+  safe to delete.
+* **This Kraken is too old for new mappings.** Some game updates change more than a mapping can describe, and when the
+  mapping format changes, mappings for new builds are only published in the new format, which an older Kraken never
+  sees. Either way the status line stays on this message. Install the newest Kraken release.
+
+If the console says the bundled mapping `was made from a different binary`, your game may instead be an older build
+with the same version number: update it through the Jagex Launcher as above. To make a mapping yourself, use the
+updater: see [Mapping a new game build](updater.md).
+
 ### `No mapping for client 241.4. Run the updater for it.`
 
-The game has updated, and Kraken has no mapping for the new build, or has one made from a different `osclient.exe`.
-The game still runs, but plugins and dev tools have nothing to read. Check for a newer Kraken release first, as
-releases follow game updates. If the console says the mapping `was made from a different binary`, your game may
-instead be an older build with the same version number: update it through the Jagex Launcher as above first. To make a
-mapping yourself, use the updater: see [Mapping a new game build](updater.md).
+This only appears with `kraken.mappings` set: Kraken reads only that folder, never the bundled or published mappings,
+and the folder has no `<version>.json` for your game, or has one made from a different `osclient.exe` (the console
+says which). Write the mapping there with the updater (see [Mapping a new game build](updater.md)), or start Kraken
+without `kraken.mappings`.
 
 ### `Could not attach to osclient.exe. See the console.`
 

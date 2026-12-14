@@ -7,6 +7,9 @@ client read it through [`Mapping`](../../api/src/main/java/com/kraken/api/mappin
 as the tests' fixture in `api/src/test/resources/mappings/`, is the reference example below. Its values are 241.3
 values, and the updater re-finds them for each build.
 
+An installed client also downloads the mapping for a build it doesn't bundle, once the Build workflow has published it
+([Published Mappings](#published-mappings)), so a game update that needs only a new mapping needs no new release.
+
 ```mermaid
 flowchart LR
     spec["spec/*.yaml keys"] --> up["updater: rounds, grade, verify"]
@@ -23,6 +26,7 @@ flowchart LR
 {
   "version": "241.3",
   "sha256": "166231c8f6bd05c7542b8f0d35eb64b0aad701a87ba6ba41f60c4706de946944",
+  "format": 1,
   "globals":    { "client": "0xe98c18", "cycle": "0xe98c14", ... },
   "structs":    { "Client": { "gameState": "0x2160", ... }, "Actor": { "pathX": "0x3f0", ... } },
   "containers": { "hash_map": { "node.value": "0x10", ... }, ... },
@@ -36,6 +40,7 @@ flowchart LR
 |---|---|---|---|
 | `version` | the client's `major.minor` file version | `"241.3"` | `GameSession.attach`, `Mapping.version()`, the attach log |
 | `sha256` | SHA-256 of the exe the mapping was made from | 64 hex digits | `GameSession.attach`, the probe |
+| `format` | the mapping format the file is written in ([Format Number](#format-number)) | `1` | `Mapping.format()`, `RemoteMappings`, the publish script |
 | `globals` | global RVAs, relative to the module base | 15 | `Mapping.global`, `GameReader`, `NativeEventServer` |
 | `structs` | byte offsets of struct fields | 56 structs, 409 fields | the readers in `api/.../internal/reader` and `Client` |
 | `containers` | layouts of the EASTL containers and `jag::shared_ptr` | 5 groups, 18 values | `Mapping.container`, `containerOr`, `StructReader`, `ActorReader` |
@@ -54,6 +59,7 @@ The file is written with `emit.build_mapping`. The sections are listed in the sa
 | Hook site `fn` | string, hex | `"0xc44d0"` | `Long.decode` |
 | Hook site `idArg`, `id`, `args` | number | `0`, `14`, `3` | `getAsInt`; `idArg` is absent when `id` is fixed |
 | `version`, `sha256` | string | `"241.3"` | `getAsString` |
+| `format` | number | `1` | `getAsInt`; `0` when the field is absent |
 
 Keep offsets and RVAs as strings. A bare JSON number in an offset position is read as decimal, because JSON cannot
 hold hex. `emit.fmt` writes every offset as `f"{v:#x}"`.
@@ -205,6 +211,25 @@ slot. Sites that share an `fn` merge into one slot, which the DLL detours once. 
 in [`NativeProtocol`](../../client/src/main/java/com/kraken/client/callback/NativeProtocol.java). The
 [events page](events.md) covers the full pipeline. An event of `NativeEvents` the mapping lacks fails the attach.
 
+## Format Number
+
+`format` is the mapping format the file is written in, starting at 1. The updater writes `emit.MAPPING_FORMAT` and the
+API reads only `Mapping.FORMAT`; keep the two in step, as `pe.file_version` and `ClientBuild.version` are.
+`Mapping.format()` gives `0` for a file written before the field existed.
+
+A bundled mapping is made by the updater of the same commit, so the number matters for the published ones: a client
+asks only for `v<Mapping.FORMAT>/` files and refuses a file whose `format` differs from its own.
+
+Bump both numbers whenever a mapping from the new updater could mislead or break a client that reads the old format:
+
+* a key renamed or removed;
+* a value whose meaning or unit changes;
+* a key the client or the hook DLL starts to require that older mappings lack;
+* a change to the shape of the `events` entries.
+
+Adding a key that nothing requires is not a bump. After a bump, every new build is published in the new format only,
+so clients from before the bump need a release to read it; the mappings already published for them stay.
+
 ## Build Identity
 
 The API picks a mapping by the exe's version, then checks the mapping's sha256 against the exe. The updater writes both
@@ -216,10 +241,22 @@ values from the same exe, and the API computes them from the running exe.
 | sha256 | `identity.sha256_of` over the exe | `ClientBuild.of` hashes the exe bytes |
 | match | `sha256` written into the mapping | `GameSession.attach` requires `mapping.sha256()` to equal `build.sha256()`, ignoring case |
 
-The API looks for the file by version. The default source is the classpath resource `mappings/<version>.json`, read by
-`Mapping.bundled`. `ProcessAttacher` checks the system property `kraken.mappings`. When set, it reads
-`<dir>/<version>.json` through `GameSession.mappingFor(build, dir)`. `GameSession.attach(pid, exe, mappingsDir)` does the
-same for code that calls the API directly. Only the client reads the property. The API does not.
+The API looks for the file by version: `Mapping.bundled` reads the classpath resource `mappings/<version>.json`, and
+`GameSession.mappingFor(build, dir)` reads `<dir>/<version>.json`. `GameSession.attach(pid, exe, mappingsDir)` does the
+same for code that calls the API directly. Only the client reads the system property `kraken.mappings` and the
+published store. The API does neither.
+
+`ProcessAttacher.resolve` picks the client's mapping in this order:
+
+1. **`-Dkraken.mappings=<dir>` set:** only `<dir>/<version>.json`, through `GameSession.mappingFor(build, dir)`. No
+   network, ever.
+2. **Bundled:** the bundled mapping for the version, if its `sha256` matches the exe. The hash is checked here, before
+   any attach try.
+3. **Published:** otherwise `RemoteMappings.find(build)`, the published mapping for the exe's SHA-256, downloaded or
+   from the cache ([Published Mappings](#published-mappings)).
+
+So the common case, a bundled mapping that matches, never touches the network, and a release ships fixes for the builds
+it bundles.
 
 When there's no file for the version, `UnsupportedBuildException.supported()` lists the versions the source has: for the
 classpath, `Mapping.bundledVersions()` reads `mappings/versions.txt`, which the API's `mappingVersions` task writes from
@@ -232,14 +269,93 @@ Each failure has a fixed outcome in `ProcessAttacher`:
 
 | Situation | Exception | Outcome |
 |---|---|---|
-| no file for the version, and a newer version has one | `UnsupportedBuildException` with `outdated()` true ("no bundled mappings/243.1.json (mappings for 243.2); the client is out of date…") | status `UNSUPPORTED`: "Client 243.1 is out of date: the mappings are for 243.2. Start the official client from the Jagex Launcher once to update it, then restart Kraken." Not retried |
-| no file for the version, and none newer | `UnsupportedBuildException` ("no bundled mappings/241.4.json") | status `UNSUPPORTED`: "No mapping for client 241.4. Run the updater for it." Not retried |
-| sha256 differs | `UnsupportedBuildException` ("made from a different binary"), `outdated()` false | status `UNSUPPORTED`: "No mapping for client 243.2. Run the updater for it." The console log gives the reason. Not retried |
+| nothing bundled or published for the build, and a newer version has a bundled mapping | `UnsupportedBuildException` with `outdated()` true ("no bundled mappings/243.1.json, and none is published for this one (mappings for 243.2); the client is out of date…") | status `UNSUPPORTED`: "Client 243.1 is out of date: the mappings are for 243.2. Start the official client from the Jagex Launcher once to update it, then restart Kraken." Not retried |
+| nothing bundled or published for the build, or the bundled one was made from a different binary, and the build isn't older | `UnsupportedBuildException`, `outdated()` false ("no bundled mappings/243.3.json, and none is published for this one") | status `UNSUPPORTED`: "No mapping for client 243.3 yet. Kraken checks every 10 minutes and attaches when one is published." The store is checked again every `ProcessAttacher.RECHECK` (10 minutes) on the attach thread while the game runs; a mapping that turns up moves the state back to `ATTACHING` and the attach carries on |
+| a published mapping fails a check | none: `RemoteMappings` logs a WARNING naming the reason | treated as not published, as above |
+| `-Dkraken.mappings` has no file for the version, or its file has another sha256 | `UnsupportedBuildException` ("no 241.4.json in <dir>", or "made from a different binary") | status `UNSUPPORTED`: "No mapping for client 241.4. Run the updater for it." The console log gives the reason. Not retried |
 | a required key missing | `Mapping.MissingMappingException` | retried 20 times at 500 ms, then `FAILED`: "Could not attach to osclient.exe" |
 | the mapping file cannot be read | `IOException` | `FAILED`: "Could not read the client's build or mapping" |
 
 The retry count means a mapping that lacks a required key takes about 10 seconds to report. A missing required key does
 not change between tries, so the console log, which holds the `MissingMappingException`, is where the key's name appears.
+
+## Published Mappings
+
+The Build workflow publishes every mapping merged to `master` ([releasing.md](releasing.md#publishing-the-mappings)),
+and [`RemoteMappings`](../../client/src/main/java/com/kraken/client/mapping/RemoteMappings.java) fetches the one for the
+running exe when nothing bundled matches. The mapping CI's pull request stays the review gate: nothing reaches the store
+without being merged.
+
+### The Store
+
+The store is the `published-mappings` branch of the repository, an orphan branch that only the Build workflow writes
+to, served by raw.githubusercontent.com:
+
+```
+https://raw.githubusercontent.com/Kraken-Plugins/kraken-native/published-mappings/v<format>/<sha256>.json
+https://raw.githubusercontent.com/Kraken-Plugins/kraken-native/published-mappings/v<format>/<sha256>.json.sig
+```
+
+* Files are keyed by the exe's lowercase SHA-256, so a new binary that keeps its version number gets its own file, and
+  by format, so one binary can have a mapping in several formats.
+* The `.sig` is one line: the base64 of the raw 64-byte Ed25519 signature over the exact bytes of the `.json`.
+* Files are never deleted. A file is only overwritten when the same binary's mapping is corrected.
+* There is no index. A client asks for its own exe's file and takes a 404 as "not published yet".
+
+### Checks
+
+A published mapping is used only when every check passes. The signature is checked before anything is parsed, and
+nothing can skip the checks.
+
+| Check | Keeps out |
+|---|---|
+| the `.sig` verifies with one of `RemoteMappings.PUBLIC_KEYS` | a mapping from anyone without the signing key, or a damaged file |
+| `sha256` equals the exe's, ignoring case | a mapping made from another binary |
+| `version` equals the exe's | a mapping for another version |
+| `format()` equals `Mapping.FORMAT` | a mapping this client would misread |
+| the body is at most 1 MiB (`243.2.json` is 25 KB) | anything else served at that address |
+
+A mapping that fails is logged at WARNING with the reason, for example `Ignoring the published mapping for client 243.3
+(build 14e4001a1357): its signature doesn't verify with a trusted key`, never cached, and treated as not published.
+raw.githubusercontent.com caches each file for a few minutes on its own, so just after a correction a client can get
+the new `.json` with the old `.sig`. It refuses that pair, falls back to its cached copy, and takes the correction on a
+later lookup.
+
+A client takes any validly signed file for its exe, so a host serving an older signed version of a corrected mapping
+would be believed; the signature carries no date. Pulling a mapping from the store doesn't reach clients that cached it
+either, since a 404 falls back to the cache.
+
+The signature matters because the hook DLL gets function addresses, raise sites and menu row bodies from the mapping
+during its handshake, then calls or patches them inside the game. A forged mapping could make the DLL jump to any
+address in the game process. HTTPS alone would trust whoever serves the file; the signature also keeps a future mirror
+safe.
+
+### Fetching and the Cache
+
+`RemoteMappings.find(build)` runs on the attach thread, never on the EDT or the poll thread. It reads the trusted keys
+at each lookup, so a key or an Ed25519 provider that's missing fails only the lookup, with a WARNING, never the
+client's start; an unexpected exception inside it is treated as not found too.
+
+1. It fetches `v<Mapping.FORMAT>/<sha256>.json`, then its `.sig`, with `java.net.http.HttpClient`: a 10 s connect
+   timeout and 10 s for each whole download, following redirects, through the default proxy selector
+   (`https.proxyHost`, or `java.net.useSystemProxies=true`), with `User-Agent: Kraken/<version>` and nothing else about
+   the player. A 404 on either file means not published.
+2. A mapping that passes the checks is cached as `~/.kraken-native/mappings/v<format>/<sha256>.json` and its `.sig`.
+   Each is written to a temporary file in the same folder, then moved over the old one, since several clients may
+   share the folder.
+3. When the fetch gives no good mapping (offline, DNS, timeout, a 5xx, a 404, a failed check), it reads the cached copy,
+   which goes through the same checks again. A tampered cache file is refused and stays until the next good download
+   replaces it.
+
+Every lookup fetches first, so a corrected mapping replaces the cached one.
+
+### Keys
+
+`RemoteMappings.PUBLIC_KEYS` lists the trusted keys as base64 X.509 SubjectPublicKeyInfo strings, the line
+`openssl pkey -in <key>.pem -pubout -outform DER | base64 -w0` prints. It's a list so the key can be rotated: ship a
+release that trusts both keys, then switch the signing secret ([releasing.md](releasing.md#the-mapping-signing-key)).
+The private key is the repository secret `MAPPINGS_SIGNING_KEY` and is never committed. The publish script refuses a key
+whose public half isn't in `PUBLIC_KEYS`, so a wrong secret fails in CI rather than in every client.
 
 ## Reading the Mapping
 
@@ -259,8 +375,8 @@ not change between tries, so the console log, which holds the `MissingMappingExc
 | `enumValue(table, name, fallback)` | `enums.table.name`, as `int` | the fallback |
 | `enumTable(table)` | `enums.table`, as a map | an empty map |
 | `eventHooks(name)`, `hasEventHooks(name)` | `events.NAME` | an empty list, or `false` |
-| `version()`, `sha256()` | the two identity fields | not applicable |
-| `bundled(version)`, `load(path)` | the classpath resource, or a file | `bundled` returns `null` |
+| `version()`, `sha256()`, `format()` | the identity fields and the format number | `format()` returns `0` |
+| `bundled(version)`, `load(path)`, `parse(bytes)` | the classpath resource, a file, or a file's bytes | `bundled` returns `null` |
 | `bundledVersions()` | the classpath resource `mappings/versions.txt` | an empty list |
 
 `GameReader` adds the helpers readers use. `optionalOffset(key)` and `optionalGlobal(key)` return `-1` when the mapping
@@ -353,6 +469,7 @@ The format is a contract between two programs, so a change touches both sides. M
 | a new value shape (for example, a new `events` field) | `emit.fmt`, `Mapping.EventHook` or the accessor that reads it, `NativeEventServer.build`, and the client's `NativeProtocolTest` |
 | a renamed or moved key | the spec key, the mapping key, the reader, `GameFixture` (the fake memory uses the seed offsets), and any probe check that names the key |
 | a value that moves in a new build | regenerate the new build's `mappings/<version>.json` with the updater; if a recipe change moves a value of the corpus build, update `updater/corpus/241.3.golden.json` in the same change |
+| a change that older clients would misread ([Format Number](#format-number)) | `emit.MAPPING_FORMAT` and `Mapping.FORMAT` together, the bundled mappings' `format` (regenerate them), the 241.3 test mapping, and `MappingTest` |
 
 The rules that keep the contract simple:
 

@@ -3,6 +3,7 @@ package com.kraken.api.mapping;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static com.kraken.api.TestSupport.SEED_SHA256;
@@ -32,7 +33,27 @@ class MappingTest {
             Mapping map = Mapping.bundled(version);
             assertNotNull(map, version);
             assertEquals(version, map.version(), "the version inside " + version + ".json");
+            assertEquals(Mapping.FORMAT, map.format(), "the format of " + version + ".json");
         }
+    }
+
+    @Test
+    void readsTheFormatAndTakesAMissingOneAsZero() throws IOException {
+        assertEquals(Mapping.FORMAT, seedMapping().format());
+        Mapping withFormat = Mapping.parse("{\"version\": \"243.9\", \"sha256\": \"ab\", \"format\": 7}"
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(7, withFormat.format());
+        Mapping withoutFormat = Mapping.parse("{\"version\": \"243.9\", \"sha256\": \"ab\"}"
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals("243.9", withoutFormat.version());
+        assertEquals(0, withoutFormat.format());
+    }
+
+    @Test
+    void parsingRejectsAMappingWithoutItsIdentity() {
+        assertThrows(Mapping.MissingMappingException.class,
+                () -> Mapping.parse("{\"version\": \"243.9\"}".getBytes(StandardCharsets.UTF_8)));
+        assertThrows(Mapping.MissingMappingException.class, () -> Mapping.parse(new byte[0]));
     }
 
     @Test

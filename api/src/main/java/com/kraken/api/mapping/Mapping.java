@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -26,6 +27,7 @@ import java.util.Map;
  * <pre>{
  *   "version": "241.3",
  *   "sha256": "166231c8…",
+ *   "format": 1,
  *   "globals":    { "client": "0xe98c18", … },
  *   "structs":    { "Actor": { "pathX": "0x3f0", … }, … },
  *   "containers": { "hash_map": { "node.value": "0x10", … }, … },
@@ -44,14 +46,29 @@ import java.util.Map;
  */
 public final class Mapping {
 
+    /**
+     * The mapping format this API reads, the {@code format} field of every mapping it was made for. The updater writes
+     * its own number, {@code MAPPING_FORMAT} in {@code native_updater/emit.py}; keep the two in step. The number goes up
+     * whenever a mapping from a newer updater could mislead or break an API that reads the older format: a key renamed
+     * or removed, a value whose meaning or unit changes, a key the client or the hook DLL starts to require that older
+     * mappings lack, or a new shape for the {@code events} entries. A key nothing requires is no reason to bump it.
+     */
+    public static final int FORMAT = 1;
+
     private final JsonObject root;
     private final String version;
     private final String sha256;
+    private final int format;
 
     private Mapping(JsonObject root) {
+        if (root == null) {
+            throw new MissingMappingException("version (the mapping is empty)");
+        }
         this.root = root;
         this.version = string(root, "version");
         this.sha256 = string(root, "sha256");
+        JsonElement format = root.get("format");
+        this.format = format == null || format.isJsonNull() ? 0 : format.getAsInt();
     }
 
     /** Classpath folder holding one {@code <version>.json} per supported client version. */
@@ -98,6 +115,18 @@ public final class Mapping {
         }
     }
 
+    /**
+     * Parses a mapping from the bytes of its file, e.g. one downloaded and checked by the caller.
+     *
+     * @param json the mapping file's bytes, UTF-8 JSON
+     * @return the mapping
+     * @throws com.google.gson.JsonParseException if the bytes aren't a JSON object
+     * @throws MissingMappingException            if the mapping has no {@code version} or {@code sha256}
+     */
+    public static Mapping parse(byte[] json) {
+        return parse(new InputStreamReader(new ByteArrayInputStream(json), StandardCharsets.UTF_8));
+    }
+
     private static Mapping parse(Reader reader) {
         return new Mapping(new Gson().fromJson(reader, JsonObject.class));
     }
@@ -110,6 +139,15 @@ public final class Mapping {
     /** SHA-256 of the exact {@code osclient.exe} the mapping was made from. */
     public String sha256() {
         return sha256;
+    }
+
+    /**
+     * The mapping format the file was written in, which this API reads only when it is {@link #FORMAT}.
+     *
+     * @return the {@code format} field, or 0 for a mapping written before the field existed
+     */
+    public int format() {
+        return format;
     }
 
     /** Byte offset of a struct field, e.g. {@code "Actor.pathX"} or {@code "Client.camera.pos"}. */

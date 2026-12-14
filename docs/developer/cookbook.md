@@ -101,7 +101,8 @@ Every getter replays what one of the game's Lua plugin API functions reads. To a
 2. **Map each constant it uses** to a mapping key, adding spec recipes for any that are missing (previous recipe).
 3. **Resolve the offsets in the reader's constructor**: in the struct's reader under `internal/reader/` (or in
    `Client` for client-level values), with `offset(key)` for keys every mapping has and `optionalOffset`/`offsetOr`
-   for newer ones.
+   for newer ones. A key made required that published mappings lack needs a
+   [format bump](mapping-format.md#format-number), or installed clients would download mappings they can't attach with.
 4. **Replay the handler's steps** with the `safe*` helpers, which fall back to -1, `""`, an empty array or null
    instead of throwing. Chains start at `moduleBase + globals.client`.
 5. **Expose it** on the matching public class, under RuneLite's name, type and meaning if RuneLite has the method;
@@ -226,8 +227,11 @@ The format is shared by the updater, the API and the client's hook handshake. Ch
 1. `emit.py` (what the updater writes) and the golden test's section check in `tests/test_golden.py`.
 2. [`Mapping`](../../api/src/main/java/com/kraken/api/mapping/Mapping.java) (how the API reads it), and any reader or
    `NativeEventServer`/`NativeProtocol` code using the changed section.
-3. The bundled mappings and the golden corpus.
-4. [Mapping format](mapping-format.md).
+3. If a client that reads the old format would misread or fail on the new files, bump `emit.MAPPING_FORMAT` and
+   `Mapping.FORMAT` together ([Format number](mapping-format.md#format-number)): installed clients only download
+   mappings in their own format.
+4. The bundled mappings (their `format` too), the 241.3 test mapping and the golden corpus.
+5. [Mapping format](mapping-format.md).
 
 ## Keeping These Docs Current
 

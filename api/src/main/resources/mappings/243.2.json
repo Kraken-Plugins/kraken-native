@@ -1,6 +1,7 @@
 {
   "version": "243.2",
   "sha256": "14e4001a1357a8d097d6235266099dcf9c1f1faaf3cae75d60888cd0ce038b73",
+  "format": 1,
   "globals": {
     "client": "0xeb1030",
     "cycle": "0xeb102c",

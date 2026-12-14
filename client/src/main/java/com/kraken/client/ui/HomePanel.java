@@ -269,9 +269,20 @@ public final class HomePanel extends JPanel {
         build.setPlainText(read != null ? read.sha256().substring(0, BUILD_CHARS) : UNKNOWN);
         tip(build, read != null ? "SHA-256 " + read.sha256() : null);
         String source = attacher.getMappingSource();
-        boolean bundled = ProcessAttacher.BUNDLED_MAPPINGS.equals(source);
-        mapping.setPlainText(source == null ? UNKNOWN : bundled ? "Bundled" : "Custom");
-        tip(mapping, source == null || bundled ? null : "From kraken.mappings: " + source);
+        Path file = attacher.getMappingFile();
+        if (source == null) {
+            mapping.setPlainText(UNKNOWN);
+            tip(mapping, null);
+        } else if (ProcessAttacher.BUNDLED_MAPPINGS.equals(source)) {
+            mapping.setPlainText("Bundled");
+            tip(mapping, null);
+        } else if (ProcessAttacher.DOWNLOADED_MAPPINGS.equals(source)) {
+            mapping.setPlainText("Downloaded");
+            tip(mapping, file != null ? file.toString() : null);
+        } else {
+            mapping.setPlainText("Custom");
+            tip(mapping, "From kraken.mappings: " + source);
+        }
     }
 
     private void showHook() {

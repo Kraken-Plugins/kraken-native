@@ -210,14 +210,21 @@ state.
 stateDiagram-v2
     [*] --> WAITING
     WAITING --> ATTACHING: start pid
-    ATTACHING --> UNSUPPORTED: no mapping or sha256 differs
+    ATTACHING --> UNSUPPORTED: no mapping bundled, published or in kraken.mappings
+    UNSUPPORTED --> ATTACHING: a recheck finds a published mapping
     ATTACHING --> FAILED: build or mapping unreadable
     ATTACHING --> FAILED: 20 attach tries fail
     ATTACHING --> FAILED: session injector cannot be built
+    ATTACHING --> FAILED: the hook cannot be injected
     ATTACHING --> ATTACHED: listeners run and the poll loop starts
 ```
 
-`ATTACHED` has no outgoing transition. The status line on the Kraken page shows the `detail` text:
+`ATTACHED` and `FAILED` have no outgoing transition. `UNSUPPORTED` is final with `-Dkraken.mappings` set and for a game
+older than the bundled mappings; otherwise the attach thread checks for a published mapping every
+`ProcessAttacher.RECHECK` (10 minutes) while the game process is alive (`ProcessHandle.of(pid)`), and goes back to
+`ATTACHING` when one turns up. The listeners read the state each time they run, so none treats `UNSUPPORTED` as the
+end: `HomePanel.showStatus` repaints the dot and the text, and `DevToolManager.attachStateChanged` starts the showing
+tools once `attached()` is set. The status line on the Kraken page shows the `detail` text:
 
 | State | Detail text |
 |---|---|
@@ -225,29 +232,48 @@ stateDiagram-v2
 | `ATTACHING` | Attaching to osclient.exe (pid *n*)… |
 | `ATTACHED` | Attached · client *version* |
 | `UNSUPPORTED`, the game is older than the newest mapping | Client *version* is out of date: the mappings are for *newest*. Start the official client from the Jagex Launcher once to update it, then restart Kraken. |
-| `UNSUPPORTED`, otherwise | No mapping for client *version*. Run the updater for it. |
+| `UNSUPPORTED`, rechecking for a published mapping | No mapping for client *version* yet. Kraken checks every 10 minutes and attaches when one is published. |
+| `UNSUPPORTED`, with `-Dkraken.mappings` | No mapping for client *version*. Run the updater for it. |
 | `FAILED`, mapping or build unreadable | Could not read the client's build or mapping. See the console. |
 | `FAILED`, out of attach tries or injector failed | Could not attach to osclient.exe. See the console. |
 | `FAILED`, the hook couldn't be injected | Could not inject the native hook. See the console. |
 
-`UNSUPPORTED` is also the state for a mapping whose sha256 doesn't match the running exe. The text is the same, and the
-console line carries the reason.
+`UNSUPPORTED` is also the state for a bundled or `kraken.mappings` mapping whose sha256 doesn't match the running exe.
+The text is the same, and the console line carries the reason.
 
 Besides the state, `ProcessAttacher` keeps what it learns for the Kraken page: `getPid()` from `start`, `getBuild()` once
-the exe has been read, and `getMappingSource()` once the mapping has loaded (`BUNDLED_MAPPINGS`, or the
-`kraken.mappings` folder).
+the exe has been read, and `getMappingSource()` and `getMappingFile()` once the mapping has been found:
+`BUNDLED_MAPPINGS` (no file), `DOWNLOADED_MAPPINGS` (`"downloaded"`, with the cached copy as the file), or the
+`kraken.mappings` folder (with its `<version>.json`).
 
 ### Retries and the Mapping
 
-`attach` reads the build with `ClientBuild.of` and the mapping once, before any attach try, because neither changes while
-the game runs. The mapping comes from one of two places:
+`attach` reads the build with `ClientBuild.of` and finds the mapping once, before any attach try, because neither changes
+while the game runs. `resolve(build, override)` takes the first of:
 
-* `-Dkraken.mappings=<dir>`: `GameSession.mappingFor(build, dir)` reads `<dir>/<version>.json`.
-* Otherwise: `GameSession.mappingFor(build)` reads the bundled `mappings/<version>.json`.
+1. `-Dkraken.mappings=<dir>`: `GameSession.mappingFor(build, dir)` reads `<dir>/<version>.json`, and nothing else.
+2. The bundled `mappings/<version>.json`, if its sha256 matches the exe. The hash is checked here, before `open`.
+3. `RemoteMappings.find(build)`: the published mapping for the exe's SHA-256, downloaded, or the cached copy when the
+   download gives none ([mapping-format.md](mapping-format.md#published-mappings)). It logs
+   `Using the published mapping for client 243.3 (build 14e4001a1357)`.
+
+Only step 3 uses the network, so it runs only when no bundled mapping matches, and only on the attach thread.
+`RemoteMappings` is a launch-time `@Singleton` that `ProcessAttacher` injects; it makes an `HttpClient` for each lookup
+and shuts it down after, so a client that never looks keeps no network threads.
+
+When `resolve` throws `UnsupportedBuildException`, `mappingFor` sets `UNSUPPORTED`, and unless `-Dkraken.mappings` is set
+or `outdated()` is true, `awaitPublished` repeats step 3 every `RECHECK` while the game runs. The first mapping it finds
+sets `ATTACHING` again, and the attach carries on as if it had been found at once: `open`, the session injector, the
+hook, the listeners and the poll loop. The hook is then injected into a game that may have been running, and logged
+in, for a long time.
 
 `open` calls `GameSession.attach` up to 20 times, 500 ms apart. Those tries cover the time before the game's module is
-loaded. `UnsupportedBuildException` is not retried, since a retry can't fix a mapping made from another binary. The
-sha256 check happens inside `GameSession.attach`, against the running exe.
+loaded. `UnsupportedBuildException` is not retried, since a retry can't fix a mapping made from another binary.
+`GameSession.attach` checks the sha256 against the running exe once more; only a `-Dkraken.mappings` mapping can fail
+it, since `resolve` and `RemoteMappings` check the others.
+
+`ProcessAttacherTest` drives `resolve` and `mappingFor` with a `RemoteMappings` pointed at a loopback store
+(`mapping.FakeMappingStore`) and a short recheck interval.
 
 After a successful attach, `ProcessAttacher` creates the session injector from `SessionModule` and calls
 `NativeEventServer.connect()` on the attach thread. The hook is required: if `connect` throws, `ProcessAttacher` logs
@@ -635,7 +661,7 @@ four cards of facts, and links. Each fact comes from where it is kept:
 | Kraken | Version, Commit, Java, Plugins, Overlay FPS | `KrakenProperties`, `Runtime.version()`, `PluginManager` (change listener), `FrameRates` |
 | Game client | Version, Build, PID, Size, FPS | `ProcessAttacher.getBuild()` and `getPid()`, `GameView`'s `gameSize`, `FrameRates` |
 | Game | State, Player, World, World type, Jagex account | `GameFacts`, read on the poll thread; the `JX_` environment variables |
-| API | Mapping, Native hook, Hooks | `ProcessAttacher.getMappingSource()` and `NativeEventServer.getReport()` |
+| API | Mapping, Native hook, Hooks | `ProcessAttacher.getMappingSource()` and `getMappingFile()` (the tooltip of `Downloaded`), and `NativeEventServer.getReport()` |
 
 The status dot's colour follows the attach state: accent for `ATTACHED`, warning for `ATTACHING`, error for
 `UNSUPPORTED` and `FAILED`, and muted for `WAITING`.

@@ -1,7 +1,8 @@
 # Tests the API and client, builds kraken_hook.dll and packages Kraken for Windows on every push and pull request.
 # Every push to master is also released: the version comes from version.txt and the release tags, the commit is tagged
-# v<version>, and the GitHub release carries the files, install steps and the commits since the last release. The API
-# and the client jars go to the Maven repository plugins compile against, https://repo.kraken-plugins.com.
+# v<version>, and the GitHub release carries the files, install steps and the commits since the last release. The
+# bundled mappings are signed and published to the published-mappings branch for installed clients. The API and the
+# client jars go to the Maven repository plugins compile against, https://repo.kraken-plugins.com.
 # docs/developer/releasing.md has the details.
 name: Build
 
@@ -135,6 +136,7 @@ jobs:
       # tag is what an attempt that died uploading leaves behind, so it is deleted first. A run for a commit that is
       # already released replaces that release's files and notes instead
       - name: Publish
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -160,7 +162,18 @@ jobs:
             gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "Kraken $VERSION" --notes-file notes.md
           fi
 
+      # Signs each bundled mapping and commits it to the published-mappings branch, where installed clients download
+      # the mapping for a game build they don't bundle. After the GitHub release, so the release is out even without
+      # the secret (re-run the job to publish then), and before the Maven repository, so an unreachable homelab doesn't
+      # stop it. A failure here fails the job, but the jars below still go out. It pushes with the checkout's
+      # GITHUB_TOKEN, which starts no workflow run
+      - name: Publish the mappings
+        env:
+          MAPPINGS_SIGNING_KEY: ${{ secrets.MAPPINGS_SIGNING_KEY }}
+        run: bash .github/scripts/publish-mappings.sh
+
       - uses: actions/download-artifact@v8
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         with:
           name: kraken-${{ needs.version.outputs.version }}-maven
           path: maven
@@ -170,6 +183,7 @@ jobs:
       # bucket, which keeps every older version's files: builds that name an exact older version still resolve, while
       # version ranges only see this one
       - name: Publish to the Maven repository
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SEAWEED_ACCESS_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SEAWEED_SECRET_KEY }}

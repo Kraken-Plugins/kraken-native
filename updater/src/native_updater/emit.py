@@ -15,6 +15,13 @@ from .consensus import ORDER
 # the updater could not stand behind; they are listed in the run output and analysis.json instead.
 TRUSTED = ("PROVEN", "ANCHORED", "INFERRED")
 
+# The mapping format this updater writes, the mapping's "format" field. The API reads only its own number,
+# Mapping.FORMAT in api/src/main/java/com/kraken/api/mapping/Mapping.java; keep the two in step. Bump both when a mapping
+# from this updater could mislead or break an API that reads the older format: a key renamed or removed, a value whose
+# meaning or unit changes, a key the client or the hook DLL starts to require that older mappings lack, or a new shape
+# for the events entries. A key nothing requires is no reason to bump it.
+MAPPING_FORMAT = 1
+
 
 def hx(v):
     return f"{v:#x}" if isinstance(v, int) else v
@@ -32,14 +39,14 @@ def fmt(key, v):
 
 def build_mapping(identity, results, spec):
     """The API contract, e.g.
-      {"version": "241.3", "sha256": "...",
+      {"version": "241.3", "sha256": "...", "format": 1,
        "globals": {"client": "0xe98c18"}, "structs": {"Actor": {"pathX": "0x3f0"}},
        "containers": {"hash_map": {"buckets": "0x8"}}, "enums": {"gameState": {"LOGGED_IN": 30}},
        "functions": {"worldToScreen": "0x21eb80"},
        "events": {"ON_GAME_TICK": [{"fn": "0xc44d0", "idArg": 0, "args": 1}]}}
     Internal keys (spec `internal: true`) are resolved and verified but not written."""
     internal = {k.key for k in spec.keys if k.internal}
-    out = {"version": identity.version, "sha256": identity.sha256,
+    out = {"version": identity.version, "sha256": identity.sha256, "format": MAPPING_FORMAT,
            "globals": {}, "structs": {}, "containers": {}, "enums": {}, "functions": {}, "events": {}}
     for r in results:
         if r.verdict not in TRUSTED or r.key in internal:

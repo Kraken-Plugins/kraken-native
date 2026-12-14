@@ -746,7 +746,7 @@ class MappingTests(unittest.TestCase):
 
     def test_values_only(self):
         self.assertEqual(self.build(), {
-            "version": "241.3", "sha256": "ab" * 32,
+            "version": "241.3", "sha256": "ab" * 32, "format": emit.MAPPING_FORMAT,
             "globals": {"client": "0xe98c18"},
             "structs": {"Actor": {"pathX": "0x3f0"}, "Client": {"worlds.map": "0xc9d0"}},
             "containers": {"hash_map": {"node.value": "0x10"}},
@@ -754,6 +754,11 @@ class MappingTests(unittest.TestCase):
             "functions": {"worldToScreen": "0x21eb80"},
             "events": {"ON_GAME_TICK": [{"fn": "0xc44d0", "idArg": 0, "args": 1}]},
         })
+
+    def test_writes_the_format_after_the_identity(self):
+        mapping = self.build()
+        self.assertEqual(mapping["format"], 1)
+        self.assertEqual(list(mapping)[:3], ["version", "sha256", "format"])
 
     def test_flatten_uses_spec_keys(self):
         flat = emit.flatten(self.build())

@@ -1,2 +1,5 @@
 # The release scripts run with bash on Linux runners, which a carriage return breaks
 *.sh text eol=lf
+
+# The signed mapping fixtures are checked byte for byte, so git must never convert their line endings
+client/src/test/resources/com/kraken/client/mapping/** -text
